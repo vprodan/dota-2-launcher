@@ -1,0 +1,13 @@
+--- a/configure
++++ b/configure
+@@ -12678,8 +12678,8 @@
+ 
+ WARN_CFLAGS=""
+ if test "x$GCC" = "xyes"; then
+-	WARN_CFLAGS="-Wall -Wpointer-arith -Wstrict-prototypes \
+-	-Wmissing-prototypes -Wmissing-declarations \
++	WARN_CFLAGS="-Wall -Wpointer-arith  \
++	 -Wmissing-declarations \
+ 	-Wnested-externs -fno-strict-aliasing"
+ 
+ cat >>confdefs.h <<_ACEOF

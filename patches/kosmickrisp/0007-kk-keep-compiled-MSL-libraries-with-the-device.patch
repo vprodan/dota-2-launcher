@@ -1,0 +1,211 @@
+From 4445f0990e90afea49e72567bca3b313f3fc31b5 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@local>
+Date: Wed, 14 Oct 2026 02:31:45 +0200
+Subject: [PATCH 07/17] kk: keep compiled MSL libraries with the device
+
+A title asks for the same MSL program once per pipeline: Dragon's Dogma 2
+issues ~100 compile requests per distinct program in a single launch (87,243
+library compiles for ~1,100 programs). Metal's own cache answers each request
+in fractions of a millisecond, but every request still costs the round trip to
+reach it (FEX -> vkd3d -> Venus -> virglrenderer -> this driver), milliseconds
+each, and the same work is repeated for every pipeline.
+
+Keep the compiled MTLLibrary by MSL source on the device instead: the library
+is retained for the device's lifetime and returned from a hash table keyed by
+the source string. On a warm Dragon's Dogma 2 launch this cuts library compiles
+from 87,243 to 6,244, all compile requests from 131,636 to 34,051 and the total
+Metal time from 80 s to 14 s (measured with MESA_KK_DEBUG=compiles).
+
+Generated-by: LLM
+
+Port note: upstream creates pipelines from any application thread (the original relied on 0036's context), so the table gets its own lock: lookup and publish under msl_libraries_lock, the Metal compile outside it.
+
+Ported-from: steamac host/kosmickrisp/patches/0050-kk-keep-compiled-MSL-libraries-with-the-device.patch (on Mesa ce576c29)
+Assisted-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/kosmickrisp/vulkan/kk_device.c | 25 ++++++++++++-
+ src/kosmickrisp/vulkan/kk_device.h | 11 ++++++
+ src/kosmickrisp/vulkan/kk_shader.c | 56 ++++++++++++++++++++++++------
+ 3 files changed, 80 insertions(+), 12 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 321f6d08..8c27d03e 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -29,6 +29,8 @@
+ #include "vulkan/wsi/wsi_common.h"
+ #include "vk_pipeline_cache.h"
+ 
++#include "util/hash_table.h"
++
+ #include <time.h>
+ 
+ struct kk_mtl_compiler {
+@@ -294,11 +296,21 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+    dev->vk.command_buffer_ops = &kk_cmd_buffer_ops;
+    dev->vk.command_dispatch_table = &dev->vk.dispatch_table;
+    dev->vk.get_timestamp = kk_get_timestamp;
++   simple_mtx_init(&dev->msl_libraries_lock, mtx_plain);
++   dev->msl_libraries =
++      _mesa_hash_table_create(NULL /* ralloc context, not vk.alloc */, _mesa_hash_string,
++                              _mesa_key_string_equal);
++   if (dev->msl_libraries == NULL) {
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto fail_device;
++   }
+ 
+    /* Create a new Metal pipeline compiler for the device */
+    dev->mtl_compiler_handle = kk_acquire_compiler(dev);
+-   if (dev->mtl_compiler_handle == NULL)
++   if (dev->mtl_compiler_handle == NULL) {
++      result = VK_ERROR_INITIALIZATION_FAILED;
+       goto fail_init;
++   }
+ 
+    /* We need to initialize the device residency set before any bo is created. */
+    simple_mtx_init(&dev->residency_set.mutex, mtx_plain);
+@@ -356,6 +368,9 @@ fail_vab_memory:
+ fail_compiler:
+    kk_release_compiler(dev);
+ fail_init:
++   _mesa_hash_table_destroy(dev->msl_libraries, NULL);
++fail_device:
++   simple_mtx_destroy(&dev->msl_libraries_lock);
+    vk_device_finish(&dev->vk);
+ fail_alloc:
+    vk_free(&dev->vk.alloc, dev);
+@@ -395,6 +410,14 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    mtl_release(dev->residency_set.handle);
+    simple_mtx_destroy(&dev->residency_set.mutex);
+ 
++   /* Compiled MSL libraries are held for the device's lifetime. */
++   hash_table_foreach(dev->msl_libraries, entry) {
++      mtl_release(entry->data);
++      free((char *)entry->key);
++   }
++   _mesa_hash_table_destroy(dev->msl_libraries, NULL);
++   simple_mtx_destroy(&dev->msl_libraries_lock);
++
+    kk_release_compiler(dev);
+ 
+    vk_device_finish(&dev->vk);
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 926a5069..8a68a8e5 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -18,6 +18,7 @@
+ #include "kosmickrisp/clc/kk_precompiled_shader.h"
+ #include "libkk_shaders.h"
+ 
++#include "util/simple_mtx.h"
+ #include "util/u_dynarray.h"
+ 
+ #include "vk_device.h"
+@@ -83,6 +84,16 @@ struct kk_device {
+    mtl_device *mtl_handle;
+    mtl_compiler *mtl_compiler_handle;
+ 
++   /* Compiled MSL libraries by source string. A title asks for the same program
++    * once per pipeline (Dragon's Dogma 2: ~100 times per program), and every
++    * request otherwise costs a Metal compile call plus the guest round trip to
++    * reach it (FEX -> vkd3d -> Venus -> virglrenderer -> here): Metal answers
++    * from its own cache in fractions of a millisecond, but the round trip is
++    * milliseconds each time. The libraries are retained here for the device's
++    * lifetime and their source strings are owned by the table. */
++   struct hash_table *msl_libraries;
++   simple_mtx_t msl_libraries_lock;
++
+    /* Dispatch table exposed to the user. Required since we need to record all
+     * commands due to Metal limitations */
+    struct vk_device_dispatch_table exposed_dispatch_table;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 5d47d73d..c9c08ffc 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1287,17 +1287,55 @@ get_empty_nir(struct kk_device *dev, mesa_shader_stage stage,
+    return nir;
+ }
+ 
++/* The compiled library of an MSL source, kept for the device's lifetime: a title
++ * asks for the same program once per pipeline (Dragon's Dogma 2: ~100 times per
++ * program), and while Metal's own cache answers each request in fractions of a
++ * millisecond, every request still pays the guest round trip to reach it
++ * (FEX -> vkd3d -> Venus -> virglrenderer -> here). Returns a reference the
++ * caller releases, like mtl_new_library does. */
++static mtl_library *
++kk_get_msl_library(struct kk_device *device, const char *source)
++{
++   /* Pipelines may be created from several threads at once: the table is
++    * looked up and published under its lock, the compile runs outside it. */
++   simple_mtx_lock(&device->msl_libraries_lock);
++   struct hash_entry *entry =
++      _mesa_hash_table_search(device->msl_libraries, source);
++   mtl_library *cached = entry != NULL ? mtl_retain(entry->data) : NULL;
++   simple_mtx_unlock(&device->msl_libraries_lock);
++   if (cached != NULL)
++      return cached;
++
++   struct kk_physical_device *pdev = kk_device_physical(device);
++   mtl_library *library = mtl_new_library(
++      device->mtl_compiler_handle, source, pdev->info.msl_version,
++      MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
++   if (library == NULL)
++      return NULL;
++
++   char *key = strdup(source);
++   if (key == NULL)
++      return library;
++
++   simple_mtx_lock(&device->msl_libraries_lock);
++   entry = _mesa_hash_table_search(device->msl_libraries, source);
++   if (entry == NULL) {
++      _mesa_hash_table_insert(device->msl_libraries, key, mtl_retain(library));
++      key = NULL;
++   }
++   simple_mtx_unlock(&device->msl_libraries_lock);
++   /* Another thread published the same source first: keep ours unshared. */
++   free(key);
++   return library;
++}
++
+ static VkResult
+ kk_compile_compute_pipeline(struct kk_device *device,
+                             const struct msl_compile_data *data,
+                             uint32_t local_size_threads,
+                             mtl_compute_pipeline_state **pipe)
+ {
+-   struct kk_physical_device *pdev = kk_device_physical(device);
+-
+-   mtl_library *library = mtl_new_library(
+-      device->mtl_compiler_handle, data->code, pdev->info.msl_version,
+-      MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
++   mtl_library *library = kk_get_msl_library(device, data->code);
+    if (library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+ 
+@@ -1568,9 +1606,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+    }
+ 
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
+-   mtl_library *vertex_library = mtl_new_library(
+-      device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
+-      MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
++   mtl_library *vertex_library = kk_get_msl_library(device, vs_data->code);
+    if (vertex_library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+ 
+@@ -1579,9 +1615,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+                                           vs_data->entrypoint_name);
+ 
+    const struct msl_compile_data *fs_data = &vs->msl_data[MESA_SHADER_FRAGMENT];
+-   mtl_library *fragment_library = mtl_new_library(
+-      device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
+-      MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
++   mtl_library *fragment_library = kk_get_msl_library(device, fs_data->code);
+    if (fragment_library == NULL) {
+       result = VK_ERROR_INVALID_SHADER_NV;
+       goto destroy_vertex;
+-- 
+2.56.1
+

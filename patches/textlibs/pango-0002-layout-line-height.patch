@@ -1,0 +1,27 @@
+--- a/pango/pango-layout.c
++++ b/pango/pango-layout.c
+@@ -247,6 +247,7 @@
+   layout->width = -1;
+   layout->height = -1;
+   layout->indent = 0;
++  layout->spacing = 0;
+ 
+   layout->alignment = PANGO_ALIGN_LEFT;
+   layout->justify = FALSE;
+@@ -3648,9 +3649,15 @@
+   if (layout->height >= 0)
+     {
+       PangoRectangle logical_rect;
++      PangoRectangle empty_rect;
+       pango_layout_line_get_extents (line, NULL, &logical_rect);
+       state->remaining_height -= logical_rect.height;
+-      state->line_height = logical_rect.height;
++      state->remaining_height -= layout->spacing;
++      /* Dota 2 Launcher (textlibs), changed 2026-12-01: as the game's libpango: the estimate of the next
++       * line's height is the height of an empty line in the layout's font, not the
++       * height of the line just added. */
++      pango_layout_get_empty_extents_at_index (layout, 0, &empty_rect);
++      state->line_height = empty_rect.height;
+     }
+ }
+ 

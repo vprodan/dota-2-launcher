@@ -1,0 +1,63 @@
+--- a/pango/pangoft2.c
++++ b/pango/pangoft2.c
+@@ -67,7 +67,26 @@
+ static FT_Face  pango_ft2_font_real_lock_face    (PangoFcFont    *font);
+ static void     pango_ft2_font_real_unlock_face  (PangoFcFont    *font);
+ 
++/* Dota 2 Launcher (textlibs), changed 2026-12-01: Valve's FT_New_Face hook, written for this project to
++ * behave as the game's libpangoft2 does. PangoFT2 opens its fonts (the font's face and
++ * the fallback face) through a function pointer that the game replaces, so that it can
++ * open its encrypted .uifont files from memory. A NULL pointer puts FT_New_Face back.
++ * The game's library exports this name and the game's libpanorama_text_pango
++ * imports it; pangoft2.h declares it. Without a call it is FT_New_Face, as in
++ * upstream Pango.
++ */
++static PangoFT2NewFaceFunc s_FT_New_Face = FT_New_Face;
+ 
++void
++pango_ft2_new_face_substitute (PangoFT2NewFaceFunc func)
++{
++  if (func == NULL)
++    s_FT_New_Face = FT_New_Face;
++  else
++    s_FT_New_Face = func;
++}
++
++
+ PangoFT2Font *
+ _pango_ft2_font_new (PangoFT2FontMap *ft2fontmap,
+ 		     FcPattern       *pattern)
+@@ -118,7 +137,7 @@
+   if (FcPatternGetInteger (matched, FC_INDEX, 0, &id) != FcResultMatch)
+     goto bail1;
+ 
+-  error = FT_New_Face (_pango_ft2_font_map_get_library (fcfont->fontmap),
++  error = s_FT_New_Face (_pango_ft2_font_map_get_library (fcfont->fontmap),
+ 		       (char *) filename2, id, &ft2font->face);
+ 
+ 
+@@ -243,7 +262,7 @@
+       if (FcPatternGetInteger (pattern, FC_INDEX, 0, &id) != FcResultMatch)
+ 	      goto bail0;
+ 
+-      error = FT_New_Face (_pango_ft2_font_map_get_library (fcfont->fontmap),
++      error = s_FT_New_Face (_pango_ft2_font_map_get_library (fcfont->fontmap),
+ 			   (char *) filename, id, &ft2font->face);
+       if (error != FT_Err_Ok)
+ 	{
+--- a/pango/pangoft2.h
++++ b/pango/pangoft2.h
+@@ -117,6 +117,13 @@
+ 
+ G_DEPRECATED_FOR(PANGO_GET_UNKNOWN_GLYPH)
+ PangoGlyph     pango_ft2_get_unknown_glyph (PangoFont       *font);
++
++/* Dota 2 Launcher (textlibs), changed 2026-12-01: Valve's FT_New_Face hook (pangoft2.c) */
++typedef FT_Error (*PangoFT2NewFaceFunc) (FT_Library  library,
++					 const char *filepathname,
++					 FT_Long     face_index,
++					 FT_Face    *aface);
++void           pango_ft2_new_face_substitute (PangoFT2NewFaceFunc func);
+ G_DEPRECATED_FOR(pango_fc_font_kern_glyphs)
+ int            pango_ft2_font_get_kerning  (PangoFont       *font,
+ 					    PangoGlyph       left,

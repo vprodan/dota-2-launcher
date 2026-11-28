@@ -1,0 +1,130 @@
+--- a/src/fcint.h
++++ b/src/fcint.h
+@@ -523,6 +523,9 @@
+     FcExprPage  *expr_pool;	    /* pool of FcExpr's */
+ 
+     FcChar8     *sysRoot;	    /* override the system root directory */
++
++    /* Dota 2 Launcher (textlibs): Valve's <fontpattern> list (see fcdir.c) */
++    FcStrSet	*fontPatterns;
+ };
+ 
+ typedef struct _FcFileTime {
+--- a/src/fccfg.c
++++ b/src/fccfg.c
+@@ -124,11 +124,17 @@
+     config->expr_pool = NULL;
+ 
+     config->sysRoot = NULL;
++
++    config->fontPatterns = FcStrSetCreate ();
++    if (!config->fontPatterns)
++	goto bail9;
+ 
+     FcRefInit (&config->ref, 1);
+ 
+     return config;
+ 
++bail9:
++    FcStrSetDestroy (config->cacheDirs);
+ bail8:
+     FcFontSetDestroy (config->rejectPatterns);
+ bail7:
+@@ -294,6 +300,8 @@
+     }
+     if (config->sysRoot)
+ 	FcStrFree (config->sysRoot);
++
++    FcStrSetDestroy (config->fontPatterns);
+ 
+     free (config);
+ }
+--- a/src/fcxml.c
++++ b/src/fcxml.c
+@@ -327,6 +327,7 @@
+     FcElementNone,
+     FcElementFontconfig,
+     FcElementDir,
++    FcElementFontPattern,
+     FcElementCacheDir,
+     FcElementCache,
+     FcElementInclude,
+@@ -390,6 +391,7 @@
+ } fcElementMap[] = {
+     { "fontconfig",	FcElementFontconfig },
+     { "dir",		FcElementDir },
++    { "fontpattern",	FcElementFontPattern },
+     { "cachedir",	FcElementCacheDir },
+     { "cache",		FcElementCache },
+     { "include",	FcElementInclude },
+@@ -2083,7 +2085,35 @@
+ 	FcStrFree (prefix);
+ }
+ 
++/*
++ * Dota 2 Launcher (textlibs): Valve's <fontpattern> element, written for this project to behave as the game's
++ * libfontconfig does: each one adds its text to config->fontPatterns. While that list is not empty, a font file is
++ * only scanned when one of the texts is part of its path, ignoring case (FcFileScanFontConfig in fcdir.c). The
++ * game's fonts.conf lists the file names of its fonts this way.
++ * An empty <fontpattern/> is warned about and still added, as the game's library does (checked 2026-12-01, build 6998,
++ * on a fonts.conf with only an empty one and with one next to a name: the same warning, and the same files taken):
++ * the empty text matches no path (FcStrStrIgnoreCase), so alone it makes every font file be refused. The warning's
++ * "ignored" is the game's text.
++ */
+ static void
++FcParseFontPattern (FcConfigParse *parse)
++{
++    FcChar8 *data;
++
++    data = FcStrBufDoneStatic (&parse->pstack->str);
++    if (!data)
++    {
++	FcConfigMessage (parse, FcSevereError, "out of memory");
++	return;
++    }
++    if (strlen ((const char *) data) == 0)
++	FcConfigMessage (parse, FcSevereWarning, "empty font pattern name ignored");
++    if (!FcStrSetAdd (parse->config->fontPatterns, data))
++	FcConfigMessage (parse, FcSevereError, "out of memory; cannot add pattern %s", data);
++    FcStrBufDestroy (&parse->pstack->str);
++}
++
++static void
+ FcParseCacheDir (FcConfigParse *parse)
+ {
+     const FcChar8 *attr;
+@@ -2750,6 +2780,9 @@
+     case FcElementDir:
+ 	FcParseDir (parse);
+ 	break;
++    case FcElementFontPattern:
++	FcParseFontPattern (parse);
++	break;
+     case FcElementCacheDir:
+ 	FcParseCacheDir (parse);
+ 	break;
+--- a/src/fcdir.c
++++ b/src/fcdir.c
+@@ -81,6 +81,22 @@
+ 	{
+ 	    printf ("\tScanning file %s...", file);
+ 	    fflush (stdout);
++	}
++	/* Dota 2 Launcher (textlibs): Valve's <fontpattern> filter (fcxml.c): with patterns, only files whose path
++	   contains one of them, ignoring case, are scanned; any other file is refused. */
++	if (config && config->fontPatterns->num != 0)
++	{
++	    int	    i;
++	    FcBool  wanted = FcFalse;
++
++	    for (i = 0; i < config->fontPatterns->num; i++)
++		if (FcStrStrIgnoreCase (file, config->fontPatterns->strs[i]))
++		{
++		    wanted = FcTrue;
++		    break;
++		}
++	    if (!wanted)
++		return FcFalse;
+ 	}
+ 	font = FcFreeTypeQuery (file, id, blanks, &count);
+ 	if (FcDebug () & FC_DBG_SCAN)

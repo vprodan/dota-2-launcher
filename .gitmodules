@@ -1,0 +1,4 @@
+[submodule "vendor/Fossilize"]
+	path = vendor/Fossilize
+	url = https://github.com/ValveSoftware/Fossilize
+	ignore = dirty

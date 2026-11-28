@@ -1,0 +1,43 @@
+--- a/src/sfnt/sfobjs.c
++++ b/src/sfnt/sfobjs.c
+@@ -1426,11 +1426,36 @@
+         /* The ascender and descender are taken from the `hhea' table. */
+         /* If zero, they are taken from the `OS/2' table.              */
+ 
+-        root->ascender  = face->horizontal.Ascender;
+-        root->descender = face->horizontal.Descender;
++        /* Dota 2 Launcher (textlibs): Valve's line metrics, written for this project to give what */
++        /* the game's libfreetype.dylib gives (not from Infinality). With an OS/2 table: the typo   */
++        /* values when USE_TYPO_METRICS (fsSelection bit 7) is set, else usWinAscent and          */
++        /* -usWinDescent; without one, hhea as upstream.                                           */
++        if ( face->os2.version != 0xFFFFU )
++        {
++          if ( face->os2.fsSelection & 0x80 )
++          {
++            root->ascender  = face->os2.sTypoAscender;
++            root->descender = face->os2.sTypoDescender;
++          }
++          else
++          {
++            root->ascender  = (FT_Short)face->os2.usWinAscent;
++            root->descender = (FT_Short)( -(FT_Int)face->os2.usWinDescent );
++          }
++        }
++        else
++        {
++          root->ascender  = face->horizontal.Ascender;
++          root->descender = face->horizontal.Descender;
++        }
+ 
+-        root->height = (FT_Short)( root->ascender - root->descender +
+-                                   face->horizontal.Line_Gap );
++        root->height = (FT_Short)( root->ascender - root->descender );
++        if ( face->os2.version != 0xFFFFU && ( face->os2.fsSelection & 0x80 ) )
++          root->height = (FT_Short)( root->height + face->os2.usWinAscent +
++                                     face->os2.usWinDescent -
++                                     face->header.Units_Per_EM );
++        else
++          root->height = (FT_Short)( root->height + face->horizontal.Line_Gap );
+ 
+         if ( !( root->ascender || root->descender ) )
+         {

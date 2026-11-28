@@ -1,0 +1,43 @@
+{
+  "fill-specializations" : [
+    { "value" : { "solid" : "extended-srgb:0.96000,0.95000,0.94000,1.00000" } },
+    { "appearance" : "dark", "value" : { "solid" : "extended-srgb:0.03900,0.02400,0.02400,1.00000" } }
+  ],
+  "groups" : [
+    {
+      "layers" : [ { "image-name" : "inner.png", "name" : "inner shadow", "glass" : false } ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [
+        {
+          "image-name" : "marks.png",
+          "name" : "marks",
+          "glass" : true,
+          "fill-specializations" : [
+            { "value" : { "solid" : "extended-srgb:0.96000,0.95000,0.94000,1.00000" } },
+            { "appearance" : "dark", "value" : { "solid" : "extended-srgb:0.03900,0.02400,0.02400,1.00000" } }
+          ]
+        }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "specular" : true,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [ { "image-name" : "shadows.png", "name" : "shadows", "glass" : false } ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [ { "image-name" : "plate.png", "name" : "plate", "glass" : true } ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "specular" : true,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}

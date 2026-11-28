@@ -1,0 +1,627 @@
+From 1d1763b58fd865f4f0d4cc0b5fac5e051db840ec Mon Sep 17 00:00:00 2001
+From: steamac <steamac@local>
+Date: Wed, 14 Oct 2026 08:54:56 +0200
+Subject: [PATCH 08/17] kk: compile a pipeline's programs on a thread pool
+
+Creating a pipeline compiles the Metal pipelines of its programs, and until
+now each of them was compiled on the thread that created the pipeline. A title
+creates its pipelines from many threads, but their work is drained by the
+virtio-gpu ring thread of the Vulkan context they belong to, and a compile
+blocks that ring thread for as long as Metal takes. On Dragon's Dogma 2's first
+run that is the bulk of ~1,700 s of Metal compilation (MESA_KK_DEBUG=compiles
+over the whole run), spent with the guest blocked on the game's "compiling
+shaders" screen.
+
+Queue a program at creation and compile it on a pool of threads instead, and
+wait where its Metal pipeline is first used:
+
+  - kk_compile_shaders() and kk_deserialize_shader() enqueue only the program
+    predicted by 0036: minmax when the relevant layouts already hold reduction
+    samplers (any set when deserializing), plain otherwise. The other program
+    is never queued and kk_compile_wait compiles it at first use. Keep the
+    minmax "compiled at creation" log for this choice. Waiting for a queued
+    creation compile is not logged as a lazy first-use compile.
+    With kk_compile_enqueue, min(16, cores - 2) threads take them and call
+    kk_compile_program (kk_compile_pool_init, kk_compile_worker); the count
+    can be set with MESA_KK_COMPILE_THREADS.
+  - kk_cmd_shader_pipeline() waits for the program a draw or dispatch uses and
+    kk_cmd_bind_graphics_shader() for the vertex program whose depth/stencil
+    state a bind reads (kk_compile_wait), so a draw that needs a program still
+    being compiled waits for it instead of drawing nothing.
+  - Never-queued first-use compiles claim compile_running under compile_mtx,
+    publish their result and wake concurrent users; destruction tracks them
+    just like queued jobs.
+  - kk_shader_destroy() waits for a compile that is still writing into the
+    shader before releasing its pipeline handles.
+  - The device's compiled-library table is now shared by the pool: its lock
+    guards the table only. Holding it across the Metal compile would make the
+    pool compile one library at a time, which is what the pool exists to
+    avoid.
+
+Two things are required once a compile can fail after creation:
+
+  - A 64-bit atomic operation Metal cannot express (there is no atomic_long and
+    no threadgroup 64-bit atomic) has no MSL at all, so it has to keep failing
+    at pipeline creation, where the application can skip the pipeline:
+    nir_uses_unsupported_64bit_atomics() rejects such a shader with
+    VK_ERROR_INVALID_SHADER_NV. Without it the failure would only surface in a
+    background compile that creation already returned from.
+  - A compile that fails later is reported on the command buffer and the draw
+    or dispatch that needs it is dropped, instead of binding a nil pipeline
+    (Metal validation aborts on that).
+
+Dragon's Dogma 2, M5 Max, cold Metal cache and no guest shader cache: the
+title screen is up at 17 minutes with the compilation continuing in the
+background, where the same first run previously spent 62 minutes with the
+player watching the game's compile screen. The remaining floor is Apple's
+compiler service, which runs the compiles on about one core
+(MTLCompilerService in top) however many are submitted.
+
+MESA_KK_COMPILE_THREADS is capped at 64; every VkDevice has a pool of its
+own (gamescope, Steam and a game make three in a session), so the default
+stays below the core count.
+
+Generated-by: LLM
+
+Port note: upstream compiles Metal pipelines synchronously in kk_compile_shaders/kk_deserialize_shader and has neither 0036's plain/minmax program pair nor its kk_compile_program split, so this port introduces kk_compile_program (CS compute pipeline, or the VS's render + pre-render pipelines), pipeline_ready and a one-program kk_cmd_shader_pipeline; the minmax prediction, the minmax log and 0041's command-buffer records are left out. nir_uses_unsupported_64bit_atomics is left out too: upstream exposes no 64-bit atomics (it comes with 0049). No MESA_KK_DEBUG=compiles log line (flag from 0047). kk_compile_enqueue leaves a program for its first use when no worker thread could be created.
+
+Ported-from: steamac host/kosmickrisp/patches/0051-kk-compile-a-pipeline-s-programs-on-a-thread-pool.patch (on Mesa ce576c29)
+Assisted-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/kosmickrisp/vulkan/kk_cmd_dispatch.c |  26 ++-
+ src/kosmickrisp/vulkan/kk_cmd_draw.c     |  19 +-
+ src/kosmickrisp/vulkan/kk_device.c       |   8 +
+ src/kosmickrisp/vulkan/kk_device.h       |  23 +++
+ src/kosmickrisp/vulkan/kk_shader.c       | 238 ++++++++++++++++++++---
+ src/kosmickrisp/vulkan/kk_shader.h       |  28 +++
+ 6 files changed, 305 insertions(+), 37 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index 21f8bccd..b80641cb 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -17,7 +17,10 @@
+ 
+ #include "vk_common_entrypoints.h"
+ 
+-static void
++/* False when the CS's program has no Metal pipeline (its compile failed):
++ * nothing can be dispatched, and the command buffer carries the error
++ * (kk_cmd_shader_pipeline). */
++static bool
+ kk_flush_compute_state(struct kk_cmd_buffer *cmd)
+ {
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+@@ -33,8 +36,13 @@ kk_flush_compute_state(struct kk_cmd_buffer *cmd)
+    if (desc->root.addr)
+       kk_cmd_bind_root_to_argument_table(cmd, desc->root.addr);
+ 
+-   mtl_compute_set_pipeline_state(
+-      encoder, cmd->state.shaders[MESA_SHADER_COMPUTE]->pipeline.cs);
++   const struct kk_pipeline_handles *pipe =
++      kk_cmd_shader_pipeline(cmd, cmd->state.shaders[MESA_SHADER_COMPUTE]);
++   if (unlikely(pipe == NULL))
++      return false;
++
++   mtl_compute_set_pipeline_state(encoder, pipe->cs);
++   return true;
+ }
+ 
+ static void
+@@ -102,7 +110,8 @@ kk_CmdDispatchBase(VkCommandBuffer commandBuffer, uint32_t baseGroupX,
+       kk_predicate_compute(cmd, patched.gpu, patched.gpu);
+ 
+       /* Flush compute state after predication dispatch */
+-      kk_flush_compute_state(cmd);
++      if (!kk_flush_compute_state(cmd))
++         return;
+       mtl_dispatch_threadgroups_with_indirect_buffer(encoder, patched.gpu,
+                                                      local_size);
+    } else {
+@@ -112,7 +121,8 @@ kk_CmdDispatchBase(VkCommandBuffer commandBuffer, uint32_t baseGroupX,
+          .z = groupCountZ * local_size.z,
+       };
+ 
+-      kk_flush_compute_state(cmd);
++      if (!kk_flush_compute_state(cmd))
++         return;
+       mtl_dispatch_threads(encoder, grid_size, local_size);
+    }
+ 
+@@ -147,11 +157,13 @@ kk_CmdDispatchIndirect2KHR(VkCommandBuffer commandBuffer,
+       kk_predicate_compute(cmd, patched.gpu, pInfo->addressRange.address);
+ 
+       /* Flush compute state after predication dispatch */
+-      kk_flush_compute_state(cmd);
++      if (!kk_flush_compute_state(cmd))
++         return;
+       mtl_dispatch_threadgroups_with_indirect_buffer(encoder, patched.gpu,
+                                                      local_size);
+    } else {
+-      kk_flush_compute_state(cmd);
++      if (!kk_flush_compute_state(cmd))
++         return;
+       mtl_dispatch_threadgroups_with_indirect_buffer(
+          encoder, pInfo->addressRange.address, local_size);
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 9e817d80..d5c1152f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1603,12 +1603,20 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+    }
+ }
+ 
+-static void
++/* False when the pipeline's program has no Metal pipeline (its compile failed):
++ * nothing can be encoded for this draw, and the command buffer carries the
++ * error (kk_cmd_shader_pipeline). */
++static bool
+ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
+ {
+    struct kk_graphics_state *gfx = &cmd->state.gfx;
+    struct kk_descriptor_state *desc = &gfx->descriptors;
+ 
++   /* The VS holds the program; its pool compile may still be running */
++   if (unlikely(kk_cmd_shader_pipeline(
++                   cmd, cmd->state.shaders[MESA_SHADER_VERTEX]) == NULL))
++      return false;
++
+    kk_flush_render_pass(cmd);
+    kk_flush_pipeline(cmd);
+ 
+@@ -1620,6 +1628,7 @@ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
+    cmd->state.dirty_shaders = 0u;
+    cmd->state.gfx.dirty = 0u;
+    vk_dynamic_graphics_state_clear_dirty(&cmd->vk.dynamic_graphics_state);
++   return true;
+ }
+ #undef IS_SHADER_DIRTY
+ #undef IS_DIRTY
+@@ -2471,7 +2480,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
+-   kk_flush_gfx_state(cmd);
++   if (!kk_flush_gfx_state(cmd))
++      return;
+ 
+    data->restart = dyn->ia.primitive_restart_enable;
+    data->restart_index = dyn->ia.primitive_restart_index;
+@@ -2574,8 +2584,9 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
+       /* TODO_KOSMICKRISP Remove this once unroll, tess and any compute does not
+        * split render pass */
+-      if (cmd->state.gfx.need_to_start_render_pass)
+-         kk_flush_gfx_state(cmd);
++      if (cmd->state.gfx.need_to_start_render_pass &&
++          !kk_flush_gfx_state(cmd))
++         return;
+ 
+       kk_dispatch_draw(cmd, draw_data);
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 8c27d03e..c3a5a2cd 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -304,6 +304,8 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       result = VK_ERROR_OUT_OF_HOST_MEMORY;
+       goto fail_device;
+    }
++   /* Programs are compiled by a pool of threads, not on the ring thread */
++   kk_compile_pool_init(dev);
+ 
+    /* Create a new Metal pipeline compiler for the device */
+    dev->mtl_compiler_handle = kk_acquire_compiler(dev);
+@@ -368,6 +370,7 @@ fail_vab_memory:
+ fail_compiler:
+    kk_release_compiler(dev);
+ fail_init:
++   kk_compile_pool_finish(dev);
+    _mesa_hash_table_destroy(dev->msl_libraries, NULL);
+ fail_device:
+    simple_mtx_destroy(&dev->msl_libraries_lock);
+@@ -410,6 +413,11 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    mtl_release(dev->residency_set.handle);
+    simple_mtx_destroy(&dev->residency_set.mutex);
+ 
++   /* Drains the compile queue (nothing may compile into a shader being
++    * destroyed afterwards, or into the library table) before the libraries
++    * and the compiler go away. */
++   kk_compile_pool_finish(dev);
++
+    /* Compiled MSL libraries are held for the device's lifetime. */
+    hash_table_foreach(dev->msl_libraries, entry) {
+       mtl_release(entry->data);
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 8a68a8e5..8168d4c0 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -25,6 +25,8 @@
+ #include "vk_meta.h"
+ #include "vk_queue.h"
+ 
++#include "c11/threads.h"
++
+ struct kk_bo;
+ struct kk_physical_device;
+ struct vk_pipeline_cache;
+@@ -92,8 +94,29 @@ struct kk_device {
+     * milliseconds each time. The libraries are retained here for the device's
+     * lifetime and their source strings are owned by the table. */
+    struct hash_table *msl_libraries;
++   /* Serializes the compiled-library table (msl_libraries), which the compile
++    * pool shares */
+    simple_mtx_t msl_libraries_lock;
+ 
++   /* Compiling a program's Metal pipelines is the expensive part of creating a
++    * pipeline, and virglrenderer drains a guest's Venus context on one ring
++    * thread: a title's first run (Dragon's Dogma 2 asks for ~130,000 pipelines
++    * of ~1,100 programs) would otherwise compile them strictly one after
++    * another there — 62 minutes measured. Programs are queued here and compiled
++    * by a pool of threads instead (kk_shader.c), and the first use of a program
++    * waits for its compile. */
++   mtx_t compile_mtx;
++   cnd_t compile_cnd;
++   /* Programs whose pipelines are not compiled yet, linked by
++    * kk_shader::compile_next, oldest first */
++   struct kk_shader *compile_head;
++   struct kk_shader *compile_tail;
++   /* Queued or being compiled; the pool is only torn down when it reaches 0 */
++   uint32_t compile_pending;
++   bool compile_shutdown;
++   uint32_t compile_thread_count;
++   thrd_t *compile_threads;
++
+    /* Dispatch table exposed to the user. Required since we need to record all
+     * commands due to Metal limitations */
+    struct vk_device_dispatch_table exposed_dispatch_table;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index c9c08ffc..86ebaef6 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -33,6 +33,10 @@
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_pipeline.h"
+ 
++#include "util/u_atomic.h"
++
++#include <unistd.h>
++
+ static const nir_shader_compiler_options *
+ kk_get_nir_options(struct vk_physical_device *vk_pdev, mesa_shader_stage stage,
+                    UNUSED const struct vk_pipeline_robustness_state *rs)
+@@ -845,6 +849,14 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+ {
+    struct kk_device *dev = container_of(vk_dev, struct kk_device, vk);
+ 
++   /* Both pool jobs and never-queued first-use compiles write the handles. */
++   mtx_lock(&dev->compile_mtx);
++   const bool compiling = (shader->compile_queued || shader->compile_running) &&
++                          !shader->compile_done;
++   mtx_unlock(&dev->compile_mtx);
++   if (compiling)
++      (void)kk_compile_wait(dev, shader);
++
+    struct kk_pipeline_handles *pipe = &shader->pipeline;
+ 
+    if (shader->info.stage == MESA_SHADER_COMPUTE) {
+@@ -1675,6 +1687,171 @@ destroy_vertex:
+    return result;
+ }
+ 
++/* Compiles the Metal pipelines of a program whose MSL is ready: the compute
++ * pipeline of a CS, or the render pipeline (and the compute pipelines of the
++ * emulated stages before it) held by the VS of a graphics pipeline. */
++static VkResult
++kk_compile_program(struct kk_device *dev, struct kk_shader *s)
++{
++   VkResult result = VK_SUCCESS;
++
++   if (s->info.stage == MESA_SHADER_COMPUTE) {
++      uint32_t local_size_threads = s->info.cs.local_size.x *
++                                    s->info.cs.local_size.y *
++                                    s->info.cs.local_size.z;
++      result =
++         kk_compile_compute_pipeline(dev, &s->msl_data[MESA_SHADER_COMPUTE],
++                                     local_size_threads, &s->pipeline.cs);
++   } else if (s->info.stage == MESA_SHADER_VERTEX) {
++      result = kk_compile_graphics_pipeline(dev, s);
++   }
++
++   if (result == VK_SUCCESS)
++      p_atomic_set(&s->pipeline_ready, true);
++
++   return result;
++}
++
++/* --- background compilation of programs ------------------------------------
++ * Compiling the Metal pipelines of a program is the expensive part of creating
++ * a pipeline, and virglrenderer drains a guest's Venus context on one ring
++ * thread: leaving the compiles to that thread serializes a title's whole shader
++ * compilation (Dragon's Dogma 2: ~1,100 programs and ~130,000 pipelines, which
++ * measured 62 minutes of first-run compilation). Programs are queued at
++ * creation and compiled here instead, on as many threads as the machine has
++ * cores; the first use of a program, and its destruction, wait for its compile.
++ * The pool shares the Metal compiler (safe to use concurrently) and the
++ * device's compiled-library table (`msl_libraries_lock`). */
++static int
++kk_compile_worker(void *data)
++{
++   struct kk_device *dev = data;
++
++   mtx_lock(&dev->compile_mtx);
++   for (;;) {
++      while (dev->compile_head == NULL && !dev->compile_shutdown)
++         cnd_wait(&dev->compile_cnd, &dev->compile_mtx);
++      if (dev->compile_head == NULL)
++         break;
++
++      struct kk_shader *s = dev->compile_head;
++      dev->compile_head = s->compile_next;
++      if (dev->compile_head == NULL)
++         dev->compile_tail = NULL;
++      s->compile_next = NULL;
++      mtx_unlock(&dev->compile_mtx);
++
++      VkResult result = kk_compile_program(dev, s);
++
++      mtx_lock(&dev->compile_mtx);
++      s->compile_result = result;
++      s->compile_done = true;
++      dev->compile_pending--;
++      cnd_broadcast(&dev->compile_cnd);
++   }
++   mtx_unlock(&dev->compile_mtx);
++   return 0;
++}
++
++void
++kk_compile_pool_init(struct kk_device *dev)
++{
++   mtx_init(&dev->compile_mtx, mtx_plain);
++   cnd_init(&dev->compile_cnd);
++
++   /* A worker per core, leaving room for the ring thread and the rest of the
++    * system; every VkDevice has a pool of its own (gamescope, Steam and a game
++    * make three in a session), so the default stays below the core count.
++    * MESA_KK_COMPILE_THREADS overrides it (A/B, and machines where that many
++    * Metal compiles at once is too much), capped at 64. */
++   long cpus = sysconf(_SC_NPROCESSORS_ONLN);
++   uint32_t threads = cpus > 3 ? MIN2(16u, (uint32_t)(cpus - 2)) : 2u;
++   const char *env = getenv("MESA_KK_COMPILE_THREADS");
++   if (env != NULL)
++      threads = CLAMP((uint32_t)MAX2(1, atoi(env)), 1u, 64u);
++
++   dev->compile_threads = vk_zalloc(&dev->vk.alloc, threads * sizeof(thrd_t),
++                                    8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
++   if (dev->compile_threads == NULL)
++      return;
++
++   for (uint32_t i = 0; i < threads; i++) {
++      if (thrd_create(&dev->compile_threads[i], kk_compile_worker, dev) !=
++          thrd_success)
++         break;
++      dev->compile_thread_count++;
++   }
++}
++
++void
++kk_compile_pool_finish(struct kk_device *dev)
++{
++   /* Workers drain the queue before exiting, so no compile is running for a
++    * shader that is being destroyed. */
++   mtx_lock(&dev->compile_mtx);
++   dev->compile_shutdown = true;
++   cnd_broadcast(&dev->compile_cnd);
++   mtx_unlock(&dev->compile_mtx);
++
++   for (uint32_t i = 0; i < dev->compile_thread_count; i++)
++      thrd_join(dev->compile_threads[i], NULL);
++   if (dev->compile_threads != NULL)
++      vk_free(&dev->vk.alloc, dev->compile_threads);
++   dev->compile_threads = NULL;
++   dev->compile_thread_count = 0;
++
++   mtx_destroy(&dev->compile_mtx);
++   cnd_destroy(&dev->compile_cnd);
++}
++
++void
++kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s)
++{
++   mtx_lock(&dev->compile_mtx);
++   /* Without workers (thread creation failed) the first use compiles it */
++   if (dev->compile_thread_count != 0 && !s->compile_queued &&
++       !s->compile_running && !s->compile_done) {
++      s->compile_queued = true;
++      s->compile_next = NULL;
++      if (dev->compile_tail != NULL)
++         dev->compile_tail->compile_next = s;
++      else
++         dev->compile_head = s;
++      dev->compile_tail = s;
++      dev->compile_pending++;
++      cnd_signal(&dev->compile_cnd);
++   }
++   mtx_unlock(&dev->compile_mtx);
++}
++
++VkResult
++kk_compile_wait(struct kk_device *dev, struct kk_shader *s)
++{
++   if (p_atomic_read(&s->pipeline_ready))
++      return VK_SUCCESS;
++
++   mtx_lock(&dev->compile_mtx);
++   while (!s->compile_done && (s->compile_queued || s->compile_running))
++      cnd_wait(&dev->compile_cnd, &dev->compile_mtx);
++   if (s->compile_done) {
++      const VkResult result = s->compile_result;
++      mtx_unlock(&dev->compile_mtx);
++      return result;
++   }
++
++   /* Never queued: claim it before unlocking so another first use waits and
++    * destruction knows that this thread still owns the program's handles. */
++   s->compile_running = true;
++   mtx_unlock(&dev->compile_mtx);
++   const VkResult result = kk_compile_program(dev, s);
++   mtx_lock(&dev->compile_mtx);
++   s->compile_result = result;
++   s->compile_done = true;
++   cnd_broadcast(&dev->compile_cnd);
++   mtx_unlock(&dev->compile_mtx);
++   return result;
++}
++
+ static bool
+ move_primitive_id(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+ {
+@@ -1827,27 +2004,19 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+       }
+    }
+ 
+-   /* Compile pipeline:
++   /* The program's Metal pipelines are compiled by the pool (kk_compile_pool_init):
+     * 1. Compute pipeline
+     * 2. Graphics with all stages (since we don't support GPL nor shader
+-    * objects for now). This will be addressed later.
++    * objects for now), held by the VS.
+     */
+-   if (shaders[0]->vk.stage == MESA_SHADER_COMPUTE) {
+-      struct kk_shader *s = shaders[0];
+-      uint32_t local_size_threads = s->info.cs.local_size.x *
+-                                    s->info.cs.local_size.y *
+-                                    s->info.cs.local_size.z;
+-      result =
+-         kk_compile_compute_pipeline(dev, &s->msl_data[MESA_SHADER_COMPUTE],
+-                                     local_size_threads, &s->pipeline.cs);
+-   } else {
++   if (shaders[0]->vk.stage != MESA_SHADER_COMPUTE) {
+       gather_graphics_pipeline_create_info(state, shaders, total_shaders);
+-      result = kk_compile_graphics_pipeline(dev, shaders[0]);
+ 
+-      /* Free generated fragment shader */
++      /* Free generated fragment shader: the VS has a copy of its MSL */
+       if (shader_count != total_shaders)
+          kk_shader_destroy(&dev->vk, shaders[shader_count], pAllocator);
+    }
++   kk_compile_enqueue(dev, shaders[0]);
+ 
+    if (result != VK_SUCCESS) {
+       for (uint32_t i = 0; i < shader_count; i++) {
+@@ -1963,19 +2132,9 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+          goto fail;
+    }
+ 
+-   if (info.stage == MESA_SHADER_COMPUTE) {
+-      uint32_t local_size_threads = shader->info.cs.local_size.x *
+-                                    shader->info.cs.local_size.y *
+-                                    shader->info.cs.local_size.z;
+-      result = kk_compile_compute_pipeline(
+-         dev, &shader->msl_data[MESA_SHADER_COMPUTE], local_size_threads,
+-         &shader->pipeline.cs);
+-   } else if (info.stage == MESA_SHADER_VERTEX) {
+-      result = kk_compile_graphics_pipeline(dev, shader);
+-   }
+-
+-   if (result != VK_SUCCESS)
+-      goto fail;
++   /* The pool compiles the program's Metal pipelines (kk_compile_pool_init) */
++   if (info.stage == MESA_SHADER_COMPUTE || info.stage == MESA_SHADER_VERTEX)
++      kk_compile_enqueue(dev, shader);
+ 
+    *shader_out = &shader->vk;
+ 
+@@ -1986,6 +2145,26 @@ fail:
+    return vk_error(dev, result);
+ }
+ 
++/* NULL when the program this draw or dispatch needs has no Metal pipeline: its
++ * compile failed, and the command buffer carries the error. */
++const struct kk_pipeline_handles *
++kk_cmd_shader_pipeline(struct kk_cmd_buffer *cmd, struct kk_shader *shader)
++{
++   if (unlikely(!p_atomic_read(&shader->pipeline_ready))) {
++      /* The pool compiles programs in the background (kk_compile_pool_init);
++       * this waits for one that is not done yet. A program whose compile failed
++       * has no Metal pipeline to bind: report it on the command buffer and let
++       * the caller drop its draw or dispatch, instead of binding a nil pipeline
++       * (Metal validation asserts on that). */
++      VkResult result = kk_compile_wait(kk_cmd_buffer_device(cmd), shader);
++      if (result != VK_SUCCESS) {
++         vk_command_buffer_set_error(&cmd->vk, result);
++         return NULL;
++      }
++   }
++   return &shader->pipeline;
++}
++
+ void
+ kk_cmd_bind_compute_shader(struct kk_cmd_buffer *cmd, struct kk_shader *shader)
+ {
+@@ -2004,6 +2183,13 @@ kk_cmd_bind_graphics_shader(struct kk_cmd_buffer *cmd,
+    if (stage != MESA_SHADER_VERTEX)
+       return;
+ 
++   /* The program (and with it its depth/stencil state) is compiled in the
++    * background (kk_compile_pool_init); binding is its first use. Waiting here
++    * keeps a pipeline with static depth/stencil state from being taken for a
++    * dynamic one, whose state the application never sets. */
++   if (unlikely(!p_atomic_read(&shader->pipeline_ready)))
++      (void)kk_compile_wait(kk_cmd_buffer_device(cmd), shader);
++
+    bool requires_dynamic_depth_stencil = shader->pipeline.gfx.ds_handle == NULL;
+    if (cmd->state.gfx.is_depth_stencil_dynamic) {
+       /* If we are switching from dynamic to static, we need to clean up
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index b6039438..cc5fa410 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -146,6 +146,19 @@ struct kk_shader {
+    /* Compute pass of a GS. Its rasterization VS is in
+     * msl_data[MESA_SHADER_GEOMETRY]. */
+    struct msl_compile_data gs_main;
++
++   /* Metal pipelines created (kk_compile_program) */
++   bool pipeline_ready;
++
++   /* Background compilation (kk_device::compile_*): the program is queued at
++    * creation and the pool compiles it, so the ring thread does not spend a
++    * title's whole shader compilation one pipeline at a time. First use and
++    * destruction wait for compile_done. */
++   struct kk_shader *compile_next;
++   bool compile_queued;
++   bool compile_running;
++   bool compile_done;
++   VkResult compile_result;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_shader, vk.base, VkShaderEXT,
+@@ -153,6 +166,21 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_shader, vk.base, VkShaderEXT,
+ 
+ extern const struct vk_device_shader_ops kk_device_shader_ops;
+ 
++/* Sets up and tears down the pool that compiles queued programs. */
++void kk_compile_pool_init(struct kk_device *dev);
++void kk_compile_pool_finish(struct kk_device *dev);
++
++/* Queues a program's compilation (idempotent) and waits for it. Waiting on a
++ * program that was never queued compiles it right there. */
++void kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s);
++VkResult kk_compile_wait(struct kk_device *dev, struct kk_shader *s);
++
++struct kk_cmd_buffer;
++/* The Metal pipelines of a bound program, waiting for its compile; NULL when
++ * the compile failed (the command buffer then carries the error). */
++const struct kk_pipeline_handles *
++kk_cmd_shader_pipeline(struct kk_cmd_buffer *cmd, struct kk_shader *shader);
++
+ static inline nir_address_format
+ kk_buffer_addr_format(VkPipelineRobustnessBufferBehaviorEXT robustness)
+ {
+-- 
+2.56.1
+

@@ -1,0 +1,1731 @@
+--- a/modules/basic/basic-fc.c
++++ b/modules/basic/basic-fc.c
+@@ -34,6 +34,10 @@
+ #include <hb-ft.h>
+ #include <hb-glib.h>
+ 
++/* Dota 2 Launcher (textlibs), changed 2026-12-01: the shaped characters are recorded for the font pre-warm
++ * (pango/pangofc-prewarm.c). */
++void _pango_fc_prewarm_note_chars (PangoFont *font, const char *text, int length);
++
+ #define PANGO_UNITS_26_6(d)	((d) << 4)
+ 
+ 
+@@ -332,6 +336,7 @@
+   g_return_if_fail (analysis != NULL);
+ 
+   fc_font = PANGO_FC_FONT (font);
++  _pango_fc_prewarm_note_chars (font, item_text, item_length);
+   ft_face = pango_fc_font_lock_face (fc_font);
+   if (!ft_face)
+     return;
+--- a/pango/pangofc-font.c
++++ b/pango/pangofc-font.c
+@@ -564,6 +564,7 @@
+ 						 info);
+ 
+       info->sample_str = sample_str;
++      _pango_fc_prewarm_note_metrics (font, language); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+ 
+       context = pango_font_map_create_context (fontmap);
+       pango_context_set_language (context, language);
+--- a/pango/pangofc-fontmap.c
++++ b/pango/pangofc-fontmap.c
+@@ -150,7 +150,7 @@
+   /* Decoders */
+   GSList *findfuncs;
+ 
+-  guint closed : 1;
++  guint closed : 1; guint prewarm_state : 2; GPtrArray *prewarm_held; /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+ };
+ 
+ struct _PangoFcFontFaceData
+@@ -842,7 +842,7 @@
+   GPtrArray *fonts;
+   GPtrArray *coverages;
+ 
+-  GList *cache_link;
++  GList *cache_link; struct _PangoFcPrewarmEntry *prewarm_entry; gboolean prewarm_held; /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+ };
+ 
+ typedef PangoFontsetClass PangoFcFontsetClass;
+@@ -914,7 +914,7 @@
+   while (i >= fontset->fonts->len)
+     {
+       PangoFont *font = pango_fc_fontset_load_next_font (fontset);
+-      g_ptr_array_add (fontset->fonts, font);
++      g_ptr_array_add (fontset->fonts, font); _pango_fc_prewarm_font_loaded (fontset, font, fontset->fonts->len - 1); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+       g_ptr_array_add (fontset->coverages, NULL);
+       if (!font)
+         return NULL;
+@@ -1102,7 +1102,7 @@
+   PangoFcFontMapPrivate *priv = fcfontmap->priv;
+   int i;
+ 
+-  g_queue_free (priv->fontset_cache);
++  _pango_fc_prewarm_release (fcfontmap); g_queue_free (priv->fontset_cache); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+   priv->fontset_cache = NULL;
+ 
+   g_hash_table_destroy (priv->fontset_hash);
+@@ -1773,7 +1773,7 @@
+   PangoFcFontset *fontset;
+   PangoFcFontsetKey key;
+ 
+-  pango_fc_fontset_key_init (&key, fcfontmap, context, desc, language);
++  _pango_fc_prewarm_check (fcfontmap); pango_fc_fontset_key_init (&key, fcfontmap, context, desc, language); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+ 
+   fontset = g_hash_table_lookup (priv->fontset_hash, &key);
+ 
+@@ -1784,13 +1784,13 @@
+       if (!patterns)
+ 	return NULL;
+ 
+-      fontset = pango_fc_fontset_new (&key, patterns);
++      fontset = pango_fc_fontset_new (&key, patterns); _pango_fc_prewarm_fontset_new (fontset, context, desc, language); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+       g_hash_table_insert (priv->fontset_hash, pango_fc_fontset_get_key (fontset), fontset);
+ 
+       pango_fc_patterns_unref (patterns);
+     }
+ 
+-  pango_fc_fontset_cache (fontset, fcfontmap);
++  pango_fc_fontset_cache (fontset, fcfontmap); _pango_fc_prewarm_seen (fcfontmap, fontset); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+ 
+   pango_font_description_free (key.desc);
+ 
+@@ -2059,7 +2059,7 @@
+       priv->findfuncs = g_slist_delete_link (priv->findfuncs, priv->findfuncs);
+     }
+ 
+-  priv->closed = TRUE;
++  priv->closed = TRUE; _pango_fc_prewarm_closed (fcfontmap); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+ }
+ 
+ static PangoWeight
+@@ -2632,3 +2632,6 @@
+ {
+   fcfamily->n_faces = -1;
+ }
++
++/* Dota 2 Launcher (textlibs), added 2026-12-01: the font pre-warm. Appended here so that no line above moves. */
++#include "pangofc-prewarm.c"
+--- a/pango/pangofc-prewarm.c
++++ b/pango/pangofc-prewarm.c
+@@ -0,0 +1,1536 @@
++/* Pango
++ * pangofc-prewarm.c: learn the fonts a process uses, and load them again early in the next process
++ *
++ * Dota 2 Launcher (textlibs), added 2026-12-01. Not part of Pango; written for this project. Same licence as the rest
++ * of Pango:
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Library General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.	 See the GNU
++ * Library General Public License for more details.
++ *
++ * You should have received a copy of the GNU Library General Public
++ * License along with this library; if not, write to the
++ * Free Software Foundation, Inc., 59 Temple Place - Suite 330,
++ * Boston, MA 02111-1307, USA.
++ */
++
++/* What it is for: the first use of a font (family, style, size) in a process costs Fontconfig's match of the pattern,
++ * the font's FreeType face, HarfBuzz's face (the sanitize of its layout tables), the font's metrics, the extents of each
++ * glyph and its rendered bitmap. Pango keeps all of that for the life of the font map, so the cost is paid once per
++ * process, at the moment the text first appears; in Dota 2 that is often in the middle of play.
++ *
++ * Learning: while the game runs, this records into a small table what the font map was asked for: each fontset Pango
++ * created (the font description, the language, the context's language and matrix, the resolution; how many of its
++ * fonts were loaded), and per font of a fontset (by its index in the fontset) the characters HarfBuzz shaped with it,
++ * the glyphs PangoFT2 rendered with it and the languages its metrics were asked in. A writer thread saves the table as
++ * text a few seconds after it changed and once more at exit, atomically (the temporary file <file>.tmp, one name for
++ * every write, renamed over the old one; a stale one, left by a process killed while writing, is removed at the load).
++ * When the table is full, a new fontset takes the place of the least recently used entry that was not used in this
++ * session (none: the new fontset is not recorded); older entries are dropped after PW_KEEP_SESSIONS sessions.
++ *
++ * One font map, one thread: the feature is bound, once (pthread_once), to the first PangoFcFontMap that asks for a
++ * fontset and to the thread that asks. It switches itself off for good (nothing more recorded, written or pre-warmed;
++ * the file stays as it was last written) as soon as any hook runs for another font map or on another thread; when
++ * the bound font map is shut down on its own thread, recording stops and what was learned is still saved. So the
++ * table is only ever changed by the one thread, which reads it without the lock; the writer thread reads it under
++ * pw_lock, and the changes are made under pw_lock.
++ *
++ * Pre-warm: in the next process, at the first fontset request once the font map is set up as it was when the table
++ * was learned (the same number of application fonts in Fontconfig, the FT_New_Face hook set or not as then), every
++ * recorded fontset is loaded again on the calling thread, which is the font map's thread: the same calls Pango makes on
++ * first use (load the fontset, its fonts up to the same index and their coverage, the metrics per language, shape the
++ * recorded characters with the font that shaped them, render the recorded glyphs into PangoFT2's glyph cache). The
++ * fontsets are kept referenced until the font map is cleared. Nothing that Pango returns changes, only when its caches
++ * are filled; src/textlibs/verify.sh checks that with the gate's cases run cold and pre-warmed.
++ *
++ * Derived entries (changed 2026-12-01): the app may add entries it derived from the game's style files with the game
++ * closed ("Prepare fonts", src/launcher/FontsDerive.swift), each followed by a line "d". They are pre-warmed after the
++ * learned ones (so they are the ones the time limit skips), with the metrics asked for as the game's text layer asks
++ * (pango_context_get_metrics for the description: every font its sample text needs) on top of the recorded ones; a full
++ * table evicts them before learned ones; and an entry the game itself asks for is learned from then on (its "d" goes).
++ * The file keeps the "d" of the others when the game writes it.
++ *
++ * The file: ~/Library/Application Support/Dota2Launcher/textlibs/fonts-seen.txt (the home folder from the user
++ * database, as NSHomeDirectory() gives it to the app), and only in the game's process (the executable
++ * .../dota2.app/Contents/MacOS/dota2). In any other process the feature is off unless the program sets a path as
++ * object data on the font map before its first use: g_object_set_data (map, "dota2launcher-textlibs-fonts-seen",
++ * "<file>") (the gate's test programs do; "" switches it off). No environment variable is read. A missing, foreign or
++ * damaged file is ignored (and written again). The table is bounded (entries, characters and glyphs per font, the
++ * file's size; entries not used in PW_KEEP_SESSIONS sessions are dropped) and so is the pre-warm's time.
++ *
++ * This file is included at the end of pangofc-fontmap.c (it uses that file's private types); the hooks there are
++ * appended to existing lines, so that no line of Pango's own code moves (g_assert messages carry line numbers). */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <pthread.h>
++#include <pwd.h>
++#include <stdarg.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/stat.h>
++#include <sys/sysctl.h>
++#include <sys/time.h>
++#include <mach-o/dyld.h>
++#include <mach/mach_time.h>
++#include "pangoft2.h"
++
++#define PW_HEADER        "fonts-seen 1"
++#define PW_DATA_KEY      "dota2launcher-textlibs-fonts-seen"
++#define PW_TAG_KEY       "dota2launcher-textlibs-prewarm-tag"
++#define PW_GAME_SUFFIX   "/dota2.app/Contents/MacOS/dota2"
++#define PW_DATA_PATH     "/Library/Application Support/Dota2Launcher/textlibs/fonts-seen.txt"
++#define PW_MAX_ENTRIES   512        /* fontsets */
++#define PW_MAX_FONTS     64         /* fonts per fontset, by index */
++#define PW_MAX_CHARS     512        /* characters per font outside ASCII */
++#define PW_MAX_GLYPHS    1024       /* rendered glyphs per font */
++#define PW_MAX_METRICS   8          /* (font, language) metrics per fontset */
++#define PW_MAX_LANG      63
++#define PW_MAX_FAMILY    255
++#define PW_MAX_FILE      (1 << 20)  /* bytes written; a larger file is not read */
++#define PW_KEEP_SESSIONS 30         /* an entry no process used in this many sessions is dropped */
++#define PW_BUDGET_MS     400.0      /* the pre-warm stops after this much time (most recently used first) */
++#define PW_WRITE_DELAY_S 2          /* the writer gathers changes this long before it writes */
++
++typedef struct { guint32 *v; int n, cap; } PwSet;   /* sorted, no duplicates */
++
++typedef struct
++{
++  PangoFcPrewarmEntry *entry;
++  int index;                      /* the font's index in the entry's fontset */
++  guint64 ascii[2];               /* characters 0-127 shaped with the font */
++  PwSet wide;                     /* characters from 128 */
++  PwSet glyphs;                   /* glyphs PangoFT2 rendered into its cache */
++} PwTag;
++
++typedef struct
++{
++  char *family;                   /* NULL: none */
++  int mask, style, variant, weight, stretch, gravity, size, size_abs;
++  char *lang, *ctxlang;           /* the fontset's language and the context's; NULL: none */
++  double matrix[4];               /* xx xy yx yy */
++  double resolution;
++} PwKey;
++
++struct _PangoFcPrewarmEntry
++{
++  PwKey key;
++  int nfonts;                     /* fonts of the fontset loaded */
++  PwTag *tags[PW_MAX_FONTS];
++  int n_metrics;
++  int metrics_index[PW_MAX_METRICS];
++  char *metrics_lang[PW_MAX_METRICS];
++  unsigned last;                  /* the session that last used it; 0: not used yet */
++  gboolean from_file;
++  gboolean derived;               /* added by the app from the game's files ("d"), not yet asked for by the game */
++};
++
++/* The table: changed only by the bound thread (pw_thread), under pw_lock; read by the writer under pw_lock. The bound
++ * thread reads it without the lock (it is the only one that changes it). Every hook first checks pw_owner (), so no
++ * other thread ever reaches the table. */
++static pthread_mutex_t pw_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_mutex_t pw_write_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t pw_cond = PTHREAD_COND_INITIALIZER;
++static pthread_once_t pw_once = PTHREAD_ONCE_INIT;
++static __thread PangoFcFontMap *pw_once_map;   /* the font map of the thread that calls pthread_once */
++static PangoFcFontMap *pw_map;           /* the font map the feature is bound to (compared, never dereferenced) */
++static pthread_t pw_thread;              /* and the thread */
++static int pw_state;                     /* 0 not decided, 1 on, 2 the bound map closed (saved, not recorded), -1 off;
++                                            atomic (pw_get_state, pw_set_state) */
++static char *pw_path;
++static PangoFcPrewarmEntry *pw_entries[PW_MAX_ENTRIES];
++static PangoFcPrewarmEntry *pw_retired[PW_MAX_ENTRIES];   /* evicted entries: out of the table, still referenced */
++static int pw_n, pw_n_file, pw_n_retired;
++static unsigned pw_session = 1;
++static int pw_file_appfonts = -1, pw_file_hook = -1;
++static int pw_seen_appfonts = -1, pw_seen_hook = -1;
++static int pw_dirty, pw_writer, pw_waits;
++static int pw_running;                   /* > 0 while the pre-warm runs: nothing is recorded */
++static char pw_stats[320];
++static GQuark pw_tag_quark;
++
++static inline int
++pw_get_state (void)
++{
++  return __atomic_load_n (&pw_state, __ATOMIC_ACQUIRE);
++}
++
++static inline void
++pw_set_state (int state)
++{
++  __atomic_store_n (&pw_state, state, __ATOMIC_RELEASE);
++}
++
++/* whether the caller may record: the feature is on, this is the bound thread and (when given) the bound font map. A
++ * hook from another thread or font map switches the feature off for good. Cheap: one load, pthread_self, compares. */
++static inline gboolean
++pw_owner (PangoFcFontMap *fcfontmap)
++{
++  int state = pw_get_state ();
++  if (state != 1)
++    return FALSE;
++  if (G_LIKELY (pthread_equal (pthread_self (), pw_thread) && (!fcfontmap || fcfontmap == pw_map)))
++    return TRUE;
++  pw_set_state (-1);
++  return FALSE;
++}
++
++/* sets */
++
++static int
++pw_set_find (const PwSet *s, guint32 x)
++{
++  int lo = 0, hi = s->n;
++  while (lo < hi)
++    {
++      int mid = (lo + hi) / 2;
++      if (s->v[mid] < x)
++        lo = mid + 1;
++      else
++        hi = mid;
++    }
++  return (lo < s->n && s->v[lo] == x) ? lo : -(lo + 1);
++}
++
++static gboolean
++pw_set_add (PwSet *s, guint32 x, int max)
++{
++  int at = pw_set_find (s, x);
++  if (at >= 0 || s->n >= max)
++    return FALSE;
++  at = -at - 1;
++  if (s->n == s->cap)
++    {
++      int cap = s->cap ? s->cap * 2 : 16;
++      guint32 *v = realloc (s->v, (size_t) cap * sizeof *v);
++      if (!v)
++        return FALSE;
++      s->v = v;
++      s->cap = cap;
++    }
++  memmove (s->v + at + 1, s->v + at, (size_t) (s->n - at) * sizeof *s->v);
++  s->v[at] = x;
++  s->n++;
++  return TRUE;
++}
++
++/* the table */
++
++static gboolean
++pw_streq (const char *a, const char *b)
++{
++  return a == b || (a && b && !strcmp (a, b));
++}
++
++static char *
++pw_strdup (const char *s)
++{
++  return s ? strdup (s) : NULL;
++}
++
++static const char *
++pw_lang_string (PangoLanguage *language)
++{
++  return language ? pango_language_to_string (language) : NULL;
++}
++
++static gboolean
++pw_key_equal (const PwKey *a, const PwKey *b)
++{
++  return a->mask == b->mask && a->style == b->style && a->variant == b->variant && a->weight == b->weight &&
++         a->stretch == b->stretch && a->gravity == b->gravity && a->size == b->size && a->size_abs == b->size_abs &&
++         a->resolution == b->resolution && a->matrix[0] == b->matrix[0] && a->matrix[1] == b->matrix[1] &&
++         a->matrix[2] == b->matrix[2] && a->matrix[3] == b->matrix[3] && pw_streq (a->family, b->family) &&
++         pw_streq (a->lang, b->lang) && pw_streq (a->ctxlang, b->ctxlang);
++}
++
++static PangoFcPrewarmEntry *
++pw_find (const PwKey *key)
++{
++  int i;
++  for (i = 0; i < pw_n; i++)
++    if (pw_key_equal (&pw_entries[i]->key, key))
++      return pw_entries[i];
++  return NULL;
++}
++
++/* a full table makes room: a derived entry not used in this session, else the least recently used entry not used in
++ * this session (of equal ones the oldest), leaves the table. Its memory is kept (pw_retired): fontsets and fonts of
++ * this process may still point to it. At most PW_MAX_ENTRIES evictions per process: each one replaces an entry not used
++ * in this session by one that is. The caller holds pw_lock. */
++static gboolean
++pw_evict (void)
++{
++  int i, victim = -1;
++  if (pw_n_retired >= PW_MAX_ENTRIES)
++    return FALSE;
++  for (i = 0; i < pw_n; i++)
++    if (pw_entries[i]->last != pw_session &&
++        (victim < 0 || (pw_entries[i]->derived && !pw_entries[victim]->derived) ||
++         (pw_entries[i]->derived == pw_entries[victim]->derived && pw_entries[i]->last < pw_entries[victim]->last)))
++      victim = i;
++  if (victim < 0)
++    return FALSE;
++  pw_retired[pw_n_retired++] = pw_entries[victim];
++  memmove (pw_entries + victim, pw_entries + victim + 1, (size_t) (pw_n - victim - 1) * sizeof *pw_entries);
++  pw_n--;
++  return TRUE;
++}
++
++/* a new entry with copies of the key's strings (evict: a full table makes room); the caller holds pw_lock */
++static PangoFcPrewarmEntry *
++pw_entry_new (const PwKey *key, gboolean evict)
++{
++  PangoFcPrewarmEntry *e;
++  if (pw_n >= PW_MAX_ENTRIES && (!evict || !pw_evict ()))
++    return NULL;
++  if (!(e = calloc (1, sizeof *e)))
++    return NULL;
++  e->key = *key;
++  e->key.family = pw_strdup (key->family);
++  e->key.lang = pw_strdup (key->lang);
++  e->key.ctxlang = pw_strdup (key->ctxlang);
++  if ((key->family && !e->key.family) || (key->lang && !e->key.lang) || (key->ctxlang && !e->key.ctxlang))
++    {
++      free (e->key.family);
++      free (e->key.lang);
++      free (e->key.ctxlang);
++      free (e);
++      return NULL;
++    }
++  pw_entries[pw_n++] = e;
++  return e;
++}
++
++/* the caller holds pw_lock */
++static PwTag *
++pw_tag_get (PangoFcPrewarmEntry *e, int index)
++{
++  if (index < 0 || index >= PW_MAX_FONTS)
++    return NULL;
++  if (!e->tags[index] && (e->tags[index] = calloc (1, sizeof (PwTag))))
++    {
++      e->tags[index]->entry = e;
++      e->tags[index]->index = index;
++    }
++  return e->tags[index];
++}
++
++static void *pw_writer_main (void *unused);
++
++/* the caller holds pw_lock */
++static void
++pw_mark_dirty (void)
++{
++  pw_dirty = 1;
++  if (!pw_writer)
++    {
++      pthread_t thread;
++      pthread_attr_t attr;
++      pw_writer = -1;
++      if (pthread_attr_init (&attr) == 0)
++        {
++          pthread_attr_setdetachstate (&attr, PTHREAD_CREATE_DETACHED);
++          if (pthread_create (&thread, &attr, pw_writer_main, NULL) == 0)
++            pw_writer = 1;
++          pthread_attr_destroy (&attr);
++        }
++    }
++  if (pw_writer == 1)
++    pthread_cond_signal (&pw_cond);
++}
++
++/* the file */
++
++typedef struct { char *data; size_t len, cap; gboolean failed; } PwBuf;
++
++static void
++pw_buf_printf (PwBuf *b, const char *format, ...)
++{
++  va_list ap;
++  int n;
++  if (b->failed)
++    return;
++  for (;;)
++    {
++      size_t room = b->cap - b->len;
++      va_start (ap, format);
++      n = vsnprintf (b->data ? b->data + b->len : NULL, room, format, ap);
++      va_end (ap);
++      if (n < 0)
++        {
++          b->failed = TRUE;
++          return;
++        }
++      if ((size_t) n < room)
++        {
++          b->len += (size_t) n;
++          return;
++        }
++      {
++        size_t cap = b->cap ? b->cap * 2 : 8192;
++        char *data;
++        while (cap - b->len <= (size_t) n)
++          cap *= 2;
++        if (!(data = realloc (b->data, cap)))
++          {
++            b->failed = TRUE;
++            return;
++          }
++        b->data = data;
++        b->cap = cap;
++      }
++    }
++}
++
++/* a sorted list of numbers as hex ranges: "20-7e,401" */
++static void
++pw_buf_ranges (PwBuf *b, const guint32 *v, int n)
++{
++  int i = 0;
++  while (i < n)
++    {
++      int j = i;
++      while (j + 1 < n && v[j + 1] == v[j] + 1)
++        j++;
++      if (j > i)
++        pw_buf_printf (b, "%s%x-%x", i ? "," : "", v[i], v[j]);
++      else
++        pw_buf_printf (b, "%s%x", i ? "," : "", v[i]);
++      i = j + 1;
++    }
++}
++
++static void
++pw_buf_escaped (PwBuf *b, const char *s)
++{
++  for (; *s; s++)
++    {
++      if (*s == '\\')
++        pw_buf_printf (b, "\\\\");
++      else if (*s == '\t')
++        pw_buf_printf (b, "\\t");
++      else if (*s == '\n')
++        pw_buf_printf (b, "\\n");
++      else if (*s == '\r')
++        pw_buf_printf (b, "\\r");
++      else
++        pw_buf_printf (b, "%c", *s);
++    }
++}
++
++typedef struct { PangoFcPrewarmEntry *e; int i; } PwOrder;
++
++static int
++pw_order_cmp (const void *a, const void *b)
++{
++  const PwOrder *x = a, *y = b;
++  if (x->e->derived != y->e->derived)
++    return x->e->derived ? 1 : -1;
++  if (x->e->last != y->e->last)
++    return x->e->last > y->e->last ? -1 : 1;
++  return x->i - y->i;
++}
++
++/* the entries, the learned ones first, most recently used first; NULL when there is no memory */
++static PwOrder *
++pw_order (gboolean file_only, int *n)
++{
++  PwOrder *o = malloc ((size_t) (pw_n ? pw_n : 1) * sizeof *o);
++  int i;
++  *n = 0;
++  if (!o)
++    return NULL;
++  for (i = 0; i < pw_n; i++)
++    if (!file_only || pw_entries[i]->from_file)
++      {
++        o[*n].e = pw_entries[i];
++        o[*n].i = i;
++        (*n)++;
++      }
++  qsort (o, (size_t) *n, sizeof *o, pw_order_cmp);
++  return o;
++}
++
++/* the table as the file's text; the caller holds pw_lock */
++static PwBuf
++pw_serialize (void)
++{
++  PwBuf b = { NULL, 0, 0, FALSE };
++  PwOrder *o;
++  int n, k, i;
++
++  pw_buf_printf (&b, "# Dota 2 Launcher, experimental text libraries: the fonts the game's text used, learned by the "
++                     "app's Pango\n# (pangofc-prewarm.c) and loaded again early in the next start of the game. Safe to "
++                     "delete.\n%s\n", PW_HEADER);
++  pw_buf_printf (&b, "session\t%u\nappfonts\t%d\nhook\t%d\n", pw_session,
++                 pw_seen_appfonts >= 0 ? pw_seen_appfonts : pw_file_appfonts,
++                 pw_seen_hook >= 0 ? pw_seen_hook : pw_file_hook);
++  if (pw_stats[0])
++    pw_buf_printf (&b, "%s\n", pw_stats);
++  if (!(o = pw_order (FALSE, &n)))
++    {
++      b.failed = TRUE;
++      return b;
++    }
++  for (k = 0; k < n && b.len < PW_MAX_FILE; k++)
++    {
++      PangoFcPrewarmEntry *e = o[k].e;
++      const PwKey *key = &e->key;
++      if (!e->last || e->last + PW_KEEP_SESSIONS < pw_session)
++        continue;
++      pw_buf_printf (&b, "e\t%u\t%s\t%s\t%a\t%a\t%a\t%a\t%a\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t", e->last,
++                     key->lang ? key->lang : "-", key->ctxlang ? key->ctxlang : "-", key->resolution, key->matrix[0],
++                     key->matrix[1], key->matrix[2], key->matrix[3], key->mask, key->style, key->variant, key->weight,
++                     key->stretch, key->gravity, key->size, key->size_abs, e->nfonts);
++      if (key->family)
++        {
++          pw_buf_printf (&b, "=");
++          pw_buf_escaped (&b, key->family);
++        }
++      else
++        pw_buf_printf (&b, "-");
++      pw_buf_printf (&b, "\n");
++      for (i = 0; i < PW_MAX_FONTS; i++)
++        {
++          PwTag *t = e->tags[i];
++          guint32 ascii[128];
++          int na = 0, c;
++          if (!t)
++            continue;
++          for (c = 0; c < 128; c++)
++            if (t->ascii[c >> 6] >> (c & 63) & 1)
++              ascii[na++] = (guint32) c;
++          if (na || t->wide.n)
++            {
++              pw_buf_printf (&b, "c\t%d\t", i);
++              pw_buf_ranges (&b, ascii, na);
++              if (na && t->wide.n)
++                pw_buf_printf (&b, ",");
++              pw_buf_ranges (&b, t->wide.v, t->wide.n);
++              pw_buf_printf (&b, "\n");
++            }
++          if (t->glyphs.n)
++            {
++              pw_buf_printf (&b, "g\t%d\t", i);
++              pw_buf_ranges (&b, t->glyphs.v, t->glyphs.n);
++              pw_buf_printf (&b, "\n");
++            }
++        }
++      for (i = 0; i < e->n_metrics; i++)
++        pw_buf_printf (&b, "m\t%d\t%s\n", e->metrics_index[i], e->metrics_lang[i] ? e->metrics_lang[i] : "-");
++      if (e->derived)
++        pw_buf_printf (&b, "d\n");
++    }
++  free (o);
++  return b;
++}
++
++static void
++pw_mkdirs (const char *path)
++{
++  char dir[PATH_MAX];
++  char *p;
++  if (strlen (path) >= sizeof dir)
++    return;
++  strcpy (dir, path);
++  if (!(p = strrchr (dir, '/')) || p == dir)
++    return;
++  *p = 0;
++  for (p = dir + 1; *p; p++)
++    if (*p == '/')
++      {
++        *p = 0;
++        mkdir (dir, 0755);
++        *p = '/';
++      }
++  mkdir (dir, 0755);
++}
++
++/* the temporary file of every write: one name (the writes are serialised by pw_write_lock), so a process killed
++ * between the open and the rename leaves at most this one, which the next load removes */
++static gboolean
++pw_tmp_path (const char *path, char *tmp, size_t size)
++{
++  return snprintf (tmp, size, "%s.tmp", path) < (int) size;
++}
++
++static void
++pw_write_file (const char *path, const char *data, size_t len)
++{
++  char tmp[PATH_MAX];
++  int fd;
++  size_t done = 0;
++  gboolean ok = TRUE;
++  if (!pw_tmp_path (path, tmp, sizeof tmp))
++    return;
++  pw_mkdirs (path);
++  fd = open (tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++  if (fd < 0)
++    return;
++  while (done < len)
++    {
++      ssize_t w = write (fd, data + done, len - done);
++      if (w < 0 && errno == EINTR)
++        continue;
++      if (w <= 0)
++        {
++          ok = FALSE;
++          break;
++        }
++      done += (size_t) w;
++    }
++  if (close (fd) != 0)
++    ok = FALSE;
++  if (!ok || rename (tmp, path) != 0)
++    unlink (tmp);
++}
++
++static void
++pw_flush (void)
++{
++  PwBuf b;
++  pthread_mutex_lock (&pw_write_lock);
++  pthread_mutex_lock (&pw_lock);
++  if (!pw_dirty || !pw_path || pw_get_state () < 1)
++    {
++      pthread_mutex_unlock (&pw_lock);
++      pthread_mutex_unlock (&pw_write_lock);
++      return;
++    }
++  b = pw_serialize ();
++  pw_dirty = 0;
++  pthread_mutex_unlock (&pw_lock);
++  if (!b.failed && b.data)
++    pw_write_file (pw_path, b.data, b.len);
++  free (b.data);
++  pthread_mutex_unlock (&pw_write_lock);
++}
++
++static void *
++pw_writer_main (void *unused G_GNUC_UNUSED)
++{
++  for (;;)
++    {
++      pthread_mutex_lock (&pw_lock);
++      while (!pw_dirty)
++        pthread_cond_wait (&pw_cond, &pw_lock);
++      pthread_mutex_unlock (&pw_lock);
++      sleep (PW_WRITE_DELAY_S);
++      pw_flush ();
++    }
++  return NULL;
++}
++
++static void
++pw_atexit (void)
++{
++  pw_flush ();
++}
++
++static gboolean
++pw_parse_int (const char *s, long lo, long hi, long *out)
++{
++  char *end;
++  long v;
++  if (!*s)
++    return FALSE;
++  errno = 0;
++  v = strtol (s, &end, 10);
++  if (errno || *end || v < lo || v > hi)
++    return FALSE;
++  *out = v;
++  return TRUE;
++}
++
++static gboolean
++pw_parse_double (const char *s, double *out)
++{
++  char *end;
++  double v;
++  if (!*s)
++    return FALSE;
++  v = strtod (s, &end);
++  if (*end || !(v == v) || v > 1e9 || v < -1e9)
++    return FALSE;
++  *out = v;
++  return TRUE;
++}
++
++/* a language field: "-" or a short tag of letters, digits, '-' and '_'; *out NULL for "-" (pointer into the line) */
++static gboolean
++pw_parse_lang (char *s, char **out)
++{
++  size_t n = strlen (s), i;
++  if (!strcmp (s, "-"))
++    {
++      *out = NULL;
++      return TRUE;
++    }
++  if (!n || n > PW_MAX_LANG)
++    return FALSE;
++  for (i = 0; i < n; i++)
++    if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= '0' && s[i] <= '9') ||
++          s[i] == '-' || s[i] == '_'))
++      return FALSE;
++  *out = s;
++  return TRUE;
++}
++
++/* "=<escaped family>" or "-"; unescaped in place */
++static gboolean
++pw_parse_family (char *s, char **out)
++{
++  char *r, *w;
++  if (!strcmp (s, "-"))
++    {
++      *out = NULL;
++      return TRUE;
++    }
++  if (s[0] != '=' || strlen (s) > 2 * PW_MAX_FAMILY)
++    return FALSE;
++  for (r = w = s + 1; *r; r++)
++    {
++      if (*r == '\\')
++        {
++          r++;
++          if (*r == '\\')
++            *w++ = '\\';
++          else if (*r == 't')
++            *w++ = '\t';
++          else if (*r == 'n')
++            *w++ = '\n';
++          else if (*r == 'r')
++            *w++ = '\r';
++          else
++            return FALSE;
++        }
++      else
++        *w++ = *r;
++    }
++  *w = 0;
++  if (!s[1] || strlen (s + 1) > PW_MAX_FAMILY)
++    return FALSE;
++  *out = s + 1;
++  return TRUE;
++}
++
++/* hex ranges into a set (or, for characters, the ASCII bits and the set) */
++static gboolean
++pw_parse_ranges (char *s, guint32 max_value, guint64 *ascii, PwSet *set, int max)
++{
++  while (*s)
++    {
++      char *end;
++      unsigned long a, b;
++      errno = 0;
++      a = strtoul (s, &end, 16);
++      if (errno || end == s)
++        return FALSE;
++      b = a;
++      if (*end == '-')
++        {
++          s = end + 1;
++          b = strtoul (s, &end, 16);
++          if (errno || end == s)
++            return FALSE;
++        }
++      if (a > b || b > max_value || b - a > 0x10000)
++        return FALSE;
++      for (; a <= b; a++)
++        {
++          if (ascii && a < 128)
++            ascii[a >> 6] |= 1ULL << (a & 63);
++          else
++            pw_set_add (set, (guint32) a, max);
++        }
++      if (*end == ',')
++        end++;
++      else if (*end)
++        return FALSE;
++      s = end;
++    }
++  return TRUE;
++}
++
++/* the table from the file; anything not understood is left out (a foreign header: the whole file). The caller holds
++ * pw_lock. */
++static void
++pw_load (const char *path)
++{
++  int fd = open (path, O_RDONLY | O_CLOEXEC);
++  struct stat st;
++  char *text, *line, *next;
++  size_t got = 0;
++  gboolean header = FALSE;
++  PangoFcPrewarmEntry *cur = NULL;
++  unsigned long session = 0;
++
++  if (fd < 0)
++    return;
++  if (fstat (fd, &st) != 0 || !S_ISREG (st.st_mode) || st.st_size <= 0 || st.st_size > 2 * PW_MAX_FILE ||
++      !(text = malloc ((size_t) st.st_size + 1)))
++    {
++      close (fd);
++      return;
++    }
++  while (got < (size_t) st.st_size)
++    {
++      ssize_t r = read (fd, text + got, (size_t) st.st_size - got);
++      if (r < 0 && errno == EINTR)
++        continue;
++      if (r <= 0)
++        break;
++      got += (size_t) r;
++    }
++  close (fd);
++  text[got] = 0;
++
++  for (line = text; line && *line; line = next)
++    {
++      char *f[24];
++      int nf = 0;
++      long v;
++      char *p;
++      next = strchr (line, '\n');
++      if (next)
++        *next++ = 0;
++      if (!*line || *line == '#')
++        continue;
++      if (!header)
++        {
++          if (strcmp (line, PW_HEADER))
++            break;
++          header = TRUE;
++          continue;
++        }
++      for (p = line; nf < 24;)
++        {
++          f[nf++] = p;
++          if (!(p = strchr (p, '\t')))
++            break;
++          *p++ = 0;
++        }
++      if (p)
++        continue;                     /* too many fields */
++      if (!strcmp (f[0], "session") && nf == 2 && pw_parse_int (f[1], 0, 1000000000, &v))
++        session = (unsigned long) v;
++      else if (!strcmp (f[0], "appfonts") && nf == 2 && pw_parse_int (f[1], -1, 1000000, &v))
++        pw_file_appfonts = (int) v;
++      else if (!strcmp (f[0], "hook") && nf == 2 && pw_parse_int (f[1], -1, 1, &v))
++        pw_file_hook = (int) v;
++      else if (!strcmp (f[0], "e"))
++        {
++          PwKey k;
++          long last, nfonts, n[9];
++          int i;
++          gboolean ok = nf == 19;
++          cur = NULL;
++          memset (&k, 0, sizeof k);
++          ok = ok && pw_parse_int (f[1], 1, 1000000000, &last) && pw_parse_lang (f[2], &k.lang) &&
++               pw_parse_lang (f[3], &k.ctxlang) && pw_parse_double (f[4], &k.resolution) && k.resolution > 0;
++          for (i = 0; ok && i < 4; i++)
++            ok = pw_parse_double (f[5 + i], &k.matrix[i]);
++          ok = ok && pw_parse_int (f[9], 0, 0xff, &n[0]) && pw_parse_int (f[10], 0, 2, &n[1]) &&
++               pw_parse_int (f[11], 0, 1, &n[2]) && pw_parse_int (f[12], 1, 1000, &n[3]) &&
++               pw_parse_int (f[13], 0, 8, &n[4]) && pw_parse_int (f[14], 0, 4, &n[5]) &&
++               pw_parse_int (f[15], 0, 100000000, &n[6]) && pw_parse_int (f[16], 0, 1, &n[7]) &&
++               pw_parse_int (f[17], 0, PW_MAX_FONTS, &nfonts) && pw_parse_family (f[18], &k.family);
++          if (!ok)
++            continue;
++          k.mask = (int) n[0];
++          k.style = (int) n[1];
++          k.variant = (int) n[2];
++          k.weight = (int) n[3];
++          k.stretch = (int) n[4];
++          k.gravity = (int) n[5];
++          k.size = (int) n[6];
++          k.size_abs = (int) n[7];
++          if (pw_find (&k) || !(cur = pw_entry_new (&k, FALSE)))
++            continue;
++          cur->last = (unsigned) last;
++          cur->nfonts = (int) nfonts;
++          cur->from_file = TRUE;
++        }
++      else if ((!strcmp (f[0], "c") || !strcmp (f[0], "g")) && nf == 3 && cur &&
++               pw_parse_int (f[1], 0, PW_MAX_FONTS - 1, &v))
++        {
++          PwTag *t = pw_tag_get (cur, (int) v);
++          if (!t)
++            continue;
++          if (f[0][0] == 'c')
++            pw_parse_ranges (f[2], 0x10ffff, t->ascii, &t->wide, PW_MAX_CHARS);
++          else
++            pw_parse_ranges (f[2], 0xffffff, NULL, &t->glyphs, PW_MAX_GLYPHS);
++        }
++      else if (!strcmp (f[0], "m") && nf == 3 && cur && cur->n_metrics < PW_MAX_METRICS &&
++               pw_parse_int (f[1], 0, PW_MAX_FONTS - 1, &v))
++        {
++          char *lang;
++          if (pw_parse_lang (f[2], &lang) && (!lang || (lang = strdup (lang))))
++            {
++              cur->metrics_index[cur->n_metrics] = (int) v;
++              cur->metrics_lang[cur->n_metrics++] = lang;
++            }
++        }
++      else if (!strcmp (f[0], "d") && nf == 1 && cur)
++        cur->derived = TRUE;
++    }
++  free (text);
++  if (!header)
++    {
++      pw_file_appfonts = pw_file_hook = -1;
++      return;
++    }
++  pw_n_file = pw_n;
++  pw_session = (unsigned) session + 1;
++}
++
++/* where the table lives; NULL: the feature is off in this process */
++
++static char *
++pw_default_path (void)
++{
++  char exe[PATH_MAX], buf[4096], *path = NULL;
++  uint32_t size = sizeof exe;
++  size_t n, ns = strlen (PW_GAME_SUFFIX);
++  struct passwd pwd, *res = NULL;
++  if (_NSGetExecutablePath (exe, &size) != 0)
++    return NULL;
++  n = strlen (exe);
++  if (n < ns || strcmp (exe + n - ns, PW_GAME_SUFFIX))
++    return NULL;
++  if (getpwuid_r (getuid (), &pwd, buf, sizeof buf, &res) != 0 || !res || !res->pw_dir || res->pw_dir[0] != '/')
++    return NULL;
++  if (asprintf (&path, "%s%s", res->pw_dir, PW_DATA_PATH) < 0)
++    return NULL;
++  return path;
++}
++
++/* never a file in Steam's folders or a game install */
++static gboolean
++pw_path_refused (const char *path)
++{
++  return path[0] != '/' || strstr (path, "/steamapps/") || strstr (path, "/Application Support/Steam/") ||
++         strstr (path, "/dota2.app/");
++}
++
++/* run once per process (pthread_once), on the thread of the first fontset request: binds the feature to that thread
++ * and its font map (pw_once_map) and decides whether it is on */
++static void
++pw_init_once (void)
++{
++  PangoFcFontMap *fcfontmap = pw_once_map;
++  const char *override;
++  char *path, tmp[PATH_MAX];
++  pw_map = fcfontmap;
++  pw_thread = pthread_self ();
++  override = g_object_get_data (G_OBJECT (fcfontmap), PW_DATA_KEY);
++  path = override ? (*override ? strdup (override) : NULL) : pw_default_path ();
++  if (!path || pw_path_refused (path))
++    {
++      free (path);
++      pw_set_state (-1);
++      return;
++    }
++  pw_tag_quark = g_quark_from_static_string (PW_TAG_KEY);
++  pthread_mutex_lock (&pw_lock);
++  pw_path = path;
++  if (pw_tmp_path (path, tmp, sizeof tmp))
++    unlink (tmp);                       /* a stale temporary file of a process killed while it wrote */
++  pw_load (path);
++  pthread_mutex_unlock (&pw_lock);
++  atexit (pw_atexit);
++  pw_set_state (1);
++}
++
++/* whether the feature is on for this font map on this thread (deciding it on the first call of the process) */
++static gboolean
++pw_init (PangoFcFontMap *fcfontmap)
++{
++  if (G_UNLIKELY (!pw_get_state ()))
++    {
++      pw_once_map = fcfontmap;
++      pthread_once (&pw_once, pw_init_once);
++      pw_once_map = NULL;
++    }
++  return pw_owner (fcfontmap);
++}
++
++static int
++pw_app_fonts (void)
++{
++  FcFontSet *set = FcConfigGetFonts (NULL, FcSetApplication);
++  return set ? set->nfont : 0;
++}
++
++static double
++pw_ms_since (uint64_t start)
++{
++  static mach_timebase_info_data_t tb;
++  if (!tb.denom)
++    mach_timebase_info (&tb);
++  return (double) (mach_absolute_time () - start) * tb.numer / tb.denom / 1e6;
++}
++
++/* milliseconds since the process started; -1 if unknown */
++static double
++pw_uptime_ms (void)
++{
++  int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int) getpid () };
++  struct kinfo_proc info;
++  size_t size = sizeof info;
++  struct timeval now;
++  if (sysctl (mib, 4, &info, &size, NULL, 0) != 0 || size == 0 || gettimeofday (&now, NULL) != 0)
++    return -1;
++  return (now.tv_sec - info.kp_proc.p_starttime.tv_sec) * 1000.0 +
++         (now.tv_usec - info.kp_proc.p_starttime.tv_usec) / 1000.0;
++}
++
++/* the pre-warm */
++
++static PangoFontDescription *
++pw_desc (const PwKey *k)
++{
++  PangoFontDescription *d = pango_font_description_new ();
++  if (k->mask & PANGO_FONT_MASK_FAMILY)
++    pango_font_description_set_family (d, k->family);
++  if (k->mask & PANGO_FONT_MASK_STYLE)
++    pango_font_description_set_style (d, k->style);
++  if (k->mask & PANGO_FONT_MASK_VARIANT)
++    pango_font_description_set_variant (d, k->variant);
++  if (k->mask & PANGO_FONT_MASK_WEIGHT)
++    pango_font_description_set_weight (d, k->weight);
++  if (k->mask & PANGO_FONT_MASK_STRETCH)
++    pango_font_description_set_stretch (d, k->stretch);
++  if (k->mask & PANGO_FONT_MASK_GRAVITY)
++    pango_font_description_set_gravity (d, k->gravity);
++  if (k->mask & PANGO_FONT_MASK_SIZE)
++    {
++      if (k->size_abs)
++        pango_font_description_set_absolute_size (d, k->size);
++      else
++        pango_font_description_set_size (d, k->size);
++    }
++  return d;
++}
++
++static void
++pw_utf8_append (char *out, int *len, guint32 c)
++{
++  int n = *len;
++  if (c < 0x80)
++    out[n++] = (char) c;
++  else if (c < 0x800)
++    {
++      out[n++] = (char) (0xc0 | (c >> 6));
++      out[n++] = (char) (0x80 | (c & 0x3f));
++    }
++  else if (c < 0x10000)
++    {
++      out[n++] = (char) (0xe0 | (c >> 12));
++      out[n++] = (char) (0x80 | ((c >> 6) & 0x3f));
++      out[n++] = (char) (0x80 | (c & 0x3f));
++    }
++  else
++    {
++      out[n++] = (char) (0xf0 | (c >> 18));
++      out[n++] = (char) (0x80 | ((c >> 12) & 0x3f));
++      out[n++] = (char) (0x80 | ((c >> 6) & 0x3f));
++      out[n++] = (char) (0x80 | (c & 0x3f));
++    }
++  *len = n;
++}
++
++static gboolean
++pw_script_is_weak (PangoScript s)
++{
++  return s == PANGO_SCRIPT_COMMON || s == PANGO_SCRIPT_INHERITED || s == PANGO_SCRIPT_UNKNOWN;
++}
++
++static int
++pw_cmp_u32 (const void *a, const void *b)
++{
++  guint32 x = *(const guint32 *) a, y = *(const guint32 *) b;
++  return x < y ? -1 : x > y;
++}
++
++/* shapes the characters recorded for one font with that font, one run per script (characters of no script go with the
++ * font's most frequent script), as the layout did; also the digits the font has, which the HUD shows everywhere.
++ * Returns the number of characters. */
++static int
++pw_shape (PangoFont *font, const PwTag *t, PangoLanguage *language)
++{
++  guint32 *chars = malloc ((size_t) (128 + 10 + t->wide.n) * sizeof *chars);
++  PangoScript scripts[16];
++  int counts[16], nscripts = 0, n = 0, c, i, s;
++  char *text;
++  if (!chars)
++    return 0;
++  for (c = 0x20; c < 0x7f; c++)
++    if ((t->ascii[c >> 6] >> (c & 63) & 1) || (c >= '0' && c <= '9' && pango_fc_font_has_char (PANGO_FC_FONT (font), c)))
++      chars[n++] = (guint32) c;
++  for (i = 0; i < t->wide.n; i++)
++    chars[n++] = t->wide.v[i];
++  qsort (chars, (size_t) n, sizeof *chars, pw_cmp_u32);
++  for (i = 0; i < n; i++)
++    {
++      PangoScript sc = pango_script_for_unichar (chars[i]);
++      int k;
++      if (pw_script_is_weak (sc))
++        continue;
++      for (k = 0; k < nscripts && scripts[k] != sc; k++)
++        ;
++      if (k == nscripts)
++        {
++          if (nscripts == 16)
++            continue;
++          scripts[nscripts] = sc;
++          counts[nscripts++] = 0;
++        }
++      counts[k]++;
++    }
++  for (s = 1; s < nscripts; s++)
++    if (counts[s] > counts[0])
++      {
++        PangoScript ts = scripts[0];
++        int tc = counts[0];
++        scripts[0] = scripts[s];
++        counts[0] = counts[s];
++        scripts[s] = ts;
++        counts[s] = tc;
++      }
++  if (!nscripts)
++    scripts[nscripts++] = PANGO_SCRIPT_COMMON;
++  text = malloc ((size_t) n * 4 + 1);
++  for (s = 0; text && s < nscripts; s++)
++    {
++      PangoAnalysis analysis;
++      PangoGlyphString *glyphs;
++      guint32 first = 0;
++      int len = 0;
++      for (i = 0; i < n; i++)
++        {
++          PangoScript sc = pango_script_for_unichar (chars[i]);
++          if (sc == scripts[s] || (s == 0 && pw_script_is_weak (sc)))
++            {
++              if (!first || (pw_script_is_weak (pango_script_for_unichar (first)) && !pw_script_is_weak (sc)))
++                first = chars[i];
++              pw_utf8_append (text, &len, chars[i]);
++            }
++        }
++      if (!len)
++        continue;
++      text[len] = 0;
++      memset (&analysis, 0, sizeof analysis);
++      analysis.shape_engine = pango_font_find_shaper (font, language, first);
++      analysis.font = font;
++      analysis.level = pango_unichar_direction (first) == PANGO_DIRECTION_RTL ? 1 : 0;
++      analysis.gravity = PANGO_GRAVITY_SOUTH;
++      analysis.script = scripts[s];
++      analysis.language = language;
++      if (!analysis.shape_engine)
++        continue;
++      glyphs = pango_glyph_string_new ();
++      pango_shape (text, len, &analysis, glyphs);
++      pango_glyph_string_free (glyphs);
++    }
++  free (text);
++  free (chars);
++  return n;
++}
++
++typedef struct { int entries, skipped, fonts, chars, glyphs, metrics; } PwCounts;
++
++static void
++pw_prewarm_entry (PangoFcFontMap *fcfontmap, PangoContext *context, const PangoFcPrewarmEntry *e, PwCounts *counts)
++{
++  const PwKey *k = &e->key;
++  PangoLanguage *language = k->lang ? pango_language_from_string (k->lang) : NULL;
++  PangoMatrix matrix = PANGO_MATRIX_INIT;
++  PangoFontDescription *desc;
++  PangoFontset *fontset;
++  PangoFcFontset *fcfontset;
++  int i;
++
++  pango_context_set_language (context, k->ctxlang ? pango_language_from_string (k->ctxlang) : NULL);
++  matrix.xx = k->matrix[0];
++  matrix.xy = k->matrix[1];
++  matrix.yx = k->matrix[2];
++  matrix.yy = k->matrix[3];
++  pango_context_set_matrix (context, (matrix.xx == 1 && matrix.xy == 0 && matrix.yx == 0 && matrix.yy == 1) ? NULL : &matrix);
++  desc = pw_desc (k);
++  fontset = pango_fc_font_map_load_fontset (PANGO_FONT_MAP (fcfontmap), context, desc, language);
++  if (!fontset)
++    {
++      pango_font_description_free (desc);
++      return;
++    }
++  fcfontset = PANGO_FC_FONTSET (fontset);
++  if (!language)
++    language = fcfontset->key->language;
++  counts->entries++;
++  for (i = 0; i < e->nfonts; i++)
++    {
++      PangoFont *font = pango_fc_fontset_get_font_at (fcfontset, i);
++      if (!font)
++        break;
++      counts->fonts++;
++      if (!g_ptr_array_index (fcfontset->coverages, i))
++        g_ptr_array_index (fcfontset->coverages, i) = pango_font_get_coverage (font, fcfontset->key->language);
++    }
++  for (i = 0; i < e->n_metrics; i++)
++    {
++      PangoFont *font = pango_fc_fontset_get_font_at (fcfontset, e->metrics_index[i]);
++      if (font)
++        {
++          pango_font_metrics_unref (pango_font_get_metrics (font, e->metrics_lang[i] ?
++                                                              pango_language_from_string (e->metrics_lang[i]) : NULL));
++          counts->metrics++;
++        }
++    }
++  if (e->derived)
++    {
++      /* as the game's text layer asks: the metrics of the description, from every font its sample text needs */
++      pango_font_metrics_unref (pango_context_get_metrics (context, desc, language));
++      counts->metrics++;
++    }
++  pango_font_description_free (desc);
++  for (i = 0; i < PW_MAX_FONTS; i++)
++    {
++      const PwTag *t = e->tags[i];
++      PangoFont *font;
++      int g;
++      if (!t || !(t->ascii[0] || t->ascii[1] || t->wide.n || t->glyphs.n))
++        continue;
++      if (!(font = pango_fc_fontset_get_font_at (fcfontset, i)))
++        continue;
++      if (t->ascii[0] || t->ascii[1] || t->wide.n)
++        counts->chars += pw_shape (font, t, language);
++      for (g = 0; g < t->glyphs.n; g++)
++        _pango_ft2_prewarm_render_glyph (font, t->glyphs.v[g]);
++      counts->glyphs += t->glyphs.n;
++    }
++  g_object_unref (fontset);
++}
++
++static void
++pw_run (PangoFcFontMap *fcfontmap, int appfonts)
++{
++  uint64_t start = mach_absolute_time ();
++  double uptime = pw_uptime_ms ();
++  PwCounts counts = { 0, 0, 0, 0, 0, 0 };
++  PangoContext *context;
++  PwOrder *order;
++  int n = 0, k;
++  gboolean complete = TRUE;
++  double resolution;
++
++  pw_running++;
++  context = pango_font_map_create_context (PANGO_FONT_MAP (fcfontmap));
++  resolution = pango_fc_font_map_get_resolution (fcfontmap, context);
++  order = pw_order (TRUE, &n);
++  for (k = 0; order && k < n; k++)
++    {
++      if (pw_ms_since (start) > PW_BUDGET_MS)
++        {
++          complete = FALSE;
++          break;
++        }
++      if (order[k].e->key.resolution != resolution)
++        {
++          counts.skipped++;
++          continue;
++        }
++      pw_prewarm_entry (fcfontmap, context, order[k].e, &counts);
++    }
++  free (order);
++  g_object_unref (context);
++  pw_running--;
++
++  pthread_mutex_lock (&pw_lock);
++  snprintf (pw_stats, sizeof pw_stats,
++            "prewarm\tat_ms=%.0f\tms=%.1f\tentries=%d\tof=%d\tskipped=%d\tfonts=%d\tchars=%d\tglyphs=%d\tmetrics=%d\t"
++            "appfonts=%d\twaits=%d\tcomplete=%d",
++            uptime, pw_ms_since (start), counts.entries, n, counts.skipped, counts.fonts, counts.chars, counts.glyphs,
++            counts.metrics, appfonts, pw_waits, complete ? 1 : 0);
++  pw_mark_dirty ();
++  pthread_mutex_unlock (&pw_lock);
++}
++
++/* the hooks */
++
++void
++_pango_fc_prewarm_check (PangoFcFontMap *fcfontmap)
++{
++  PangoFcFontMapPrivate *priv = fcfontmap->priv;
++  int hook, fonts;
++  if (G_LIKELY (priv->prewarm_state == 2))
++    return;
++  if (!pw_init (fcfontmap))
++    {
++      priv->prewarm_state = 2;
++      return;
++    }
++  if (pw_running)
++    return;
++  if (!pw_n_file || priv->closed || PANGO_FC_FONT_MAP_GET_CLASS (fcfontmap)->context_key_get ||
++      !PANGO_FT2_IS_FONT_MAP (fcfontmap))
++    {
++      priv->prewarm_state = 2;
++      return;
++    }
++  hook = _pango_ft2_new_face_is_substituted () ? 1 : 0;
++  fonts = pw_app_fonts ();
++  if (hook != pw_file_hook || fonts < pw_file_appfonts)
++    {
++      /* not set up as when the table was learned (yet): the matches would differ */
++      priv->prewarm_state = 1;
++      pw_waits++;
++      return;
++    }
++  priv->prewarm_state = 2;
++  pw_run (fcfontmap, fonts);
++}
++
++void
++_pango_fc_prewarm_fontset_new (struct _PangoFcFontset *fontset, PangoContext *context,
++                               const PangoFontDescription *desc, PangoLanguage *language)
++{
++  PwKey k;
++  PangoFcPrewarmEntry *e;
++  if (!fontset || !pw_owner (fontset->key->fontmap))
++    return;
++  k.family = (char *) pango_font_description_get_family (desc);
++  k.mask = pango_font_description_get_set_fields (desc);
++  k.style = pango_font_description_get_style (desc);
++  k.variant = pango_font_description_get_variant (desc);
++  k.weight = pango_font_description_get_weight (desc);
++  k.stretch = pango_font_description_get_stretch (desc);
++  k.gravity = pango_font_description_get_gravity (desc);
++  k.size = pango_font_description_get_size (desc);
++  k.size_abs = pango_font_description_get_size_is_absolute (desc) ? 1 : 0;
++  k.lang = (char *) pw_lang_string (language);
++  k.ctxlang = (char *) pw_lang_string (context ? pango_context_get_language (context) : NULL);
++  k.matrix[0] = fontset->key->matrix.xx;
++  k.matrix[1] = fontset->key->matrix.xy;
++  k.matrix[2] = fontset->key->matrix.yx;
++  k.matrix[3] = fontset->key->matrix.yy;
++  k.resolution = fontset->key->resolution;
++  if ((k.family && strlen (k.family) > PW_MAX_FAMILY) || (k.lang && strlen (k.lang) > PW_MAX_LANG) ||
++      (k.ctxlang && strlen (k.ctxlang) > PW_MAX_LANG))
++    return;
++  if (!(e = pw_find (&k)))
++    {
++      pthread_mutex_lock (&pw_lock);
++      if ((e = pw_entry_new (&k, !pw_running)))
++        {
++          e->last = pw_running ? 0 : pw_session;
++          pw_mark_dirty ();
++        }
++      pthread_mutex_unlock (&pw_lock);
++    }
++  fontset->prewarm_entry = e;
++  if (!pw_running)
++    {
++      int fonts = pw_app_fonts ();
++      int hook = _pango_ft2_new_face_is_substituted () ? 1 : 0;
++      if (fonts > pw_seen_appfonts || hook != pw_seen_hook)
++        {
++          pthread_mutex_lock (&pw_lock);
++          if (fonts > pw_seen_appfonts)
++            pw_seen_appfonts = fonts;
++          pw_seen_hook = hook;
++          pw_mark_dirty ();
++          pthread_mutex_unlock (&pw_lock);
++        }
++    }
++}
++
++void
++_pango_fc_prewarm_seen (PangoFcFontMap *fcfontmap, struct _PangoFcFontset *fontset)
++{
++  PangoFcPrewarmEntry *e;
++  if (!pw_owner (fcfontmap))
++    return;
++  if (pw_running)
++    {
++      PangoFcFontMapPrivate *priv = fcfontmap->priv;
++      if (!fontset->prewarm_held)
++        {
++          if (!priv->prewarm_held)
++            priv->prewarm_held = g_ptr_array_new ();
++          fontset->prewarm_held = TRUE;
++          g_ptr_array_add (priv->prewarm_held, g_object_ref (fontset));
++        }
++      return;
++    }
++  e = fontset->prewarm_entry;
++  if (e && (e->last != pw_session || e->derived))
++    {
++      pthread_mutex_lock (&pw_lock);
++      e->last = pw_session;
++      e->derived = FALSE;          /* the game asked for it: learned from now on */
++      pw_mark_dirty ();
++      pthread_mutex_unlock (&pw_lock);
++    }
++}
++
++void
++_pango_fc_prewarm_font_loaded (struct _PangoFcFontset *fontset, PangoFont *font, guint index)
++{
++  PangoFcPrewarmEntry *e;
++  PwTag *t;
++  if (!font || index >= PW_MAX_FONTS || !pw_owner (fontset->key->fontmap) || !(e = fontset->prewarm_entry))
++    return;
++  if (!pw_running && (int) index + 1 > e->nfonts)
++    {
++      pthread_mutex_lock (&pw_lock);
++      e->nfonts = (int) index + 1;
++      pw_mark_dirty ();
++      pthread_mutex_unlock (&pw_lock);
++    }
++  if (g_object_get_qdata (G_OBJECT (font), pw_tag_quark))
++    return;
++  pthread_mutex_lock (&pw_lock);
++  t = pw_tag_get (e, (int) index);
++  pthread_mutex_unlock (&pw_lock);
++  if (t)
++    g_object_set_qdata_full (G_OBJECT (font), pw_tag_quark, t, NULL);
++}
++
++void
++_pango_fc_prewarm_release (PangoFcFontMap *fcfontmap)
++{
++  PangoFcFontMapPrivate *priv = fcfontmap->priv;
++  GPtrArray *held = priv->prewarm_held;
++  guint i;
++  if (!held)
++    return;
++  priv->prewarm_held = NULL;
++  for (i = 0; i < held->len; i++)
++    {
++      PangoFcFontset *fontset = g_ptr_array_index (held, i);
++      fontset->prewarm_held = FALSE;
++      g_object_unref (fontset);
++    }
++  g_ptr_array_free (held, TRUE);
++}
++
++/* the font map was shut down (pango_fc_font_map_shutdown, also at its finalize): for the bound map on its own thread,
++ * recording ends and the writer still saves what was learned; any other map or thread switches the feature off
++ * (pw_owner). A later font map, even one at the same address, is never bound again. */
++void
++_pango_fc_prewarm_closed (PangoFcFontMap *fcfontmap)
++{
++  if (pw_owner (fcfontmap))
++    pw_set_state (2);
++}
++
++/* the font's tag; a font carries one only when a fontset of the bound font map loaded it */
++static PwTag *
++pw_tag_of (PangoFont *font)
++{
++  if (!font || !pw_owner (NULL) || pw_running)
++    return NULL;
++  return g_object_get_qdata (G_OBJECT (font), pw_tag_quark);
++}
++
++void
++_pango_fc_prewarm_note_chars (PangoFont *font, const char *text, int length)
++{
++  PwTag *t = pw_tag_of (font);
++  const unsigned char *p = (const unsigned char *) text, *end;
++  if (!t || !text)
++    return;
++  end = p + (length < 0 ? (int) strlen (text) : length);
++  while (p < end)
++    {
++      guint32 c = *p;
++      int more = c < 0x80 ? 0 : c < 0xc0 ? -1 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : c < 0xf8 ? 3 : -1;
++      int i;
++      if (more < 0 || end - p <= more)
++        {
++          p++;
++          continue;
++        }
++      c &= more ? (0x3f >> more) : 0x7f;
++      for (i = 1; i <= more; i++)
++        {
++          if ((p[i] & 0xc0) != 0x80)
++            break;
++          c = (c << 6) | (p[i] & 0x3f);
++        }
++      if (i <= more)
++        {
++          p++;
++          continue;
++        }
++      p += more + 1;
++      if (c < 0x20 || c == 0x7f || c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
++        continue;
++      if (c < 128)
++        {
++          if (!(t->ascii[c >> 6] >> (c & 63) & 1))
++            {
++              pthread_mutex_lock (&pw_lock);
++              t->ascii[c >> 6] |= 1ULL << (c & 63);
++              pw_mark_dirty ();
++              pthread_mutex_unlock (&pw_lock);
++            }
++        }
++      else if (t->wide.n < PW_MAX_CHARS && pw_set_find (&t->wide, c) < 0)
++        {
++          pthread_mutex_lock (&pw_lock);
++          if (pw_set_add (&t->wide, c, PW_MAX_CHARS))
++            pw_mark_dirty ();
++          pthread_mutex_unlock (&pw_lock);
++        }
++    }
++}
++
++void
++_pango_fc_prewarm_note_metrics (PangoFont *font, PangoLanguage *language)
++{
++  PwTag *t = pw_tag_of (font);
++  PangoFcPrewarmEntry *e;
++  const char *lang = pw_lang_string (language);
++  char *copy = NULL;
++  int i;
++  if (!t || (lang && strlen (lang) > PW_MAX_LANG))
++    return;
++  e = t->entry;
++  for (i = 0; i < e->n_metrics; i++)
++    if (e->metrics_index[i] == t->index && pw_streq (e->metrics_lang[i], lang))
++      return;
++  if (e->n_metrics >= PW_MAX_METRICS || (lang && !(copy = strdup (lang))))
++    return;
++  pthread_mutex_lock (&pw_lock);
++  e->metrics_index[e->n_metrics] = t->index;
++  e->metrics_lang[e->n_metrics++] = copy;
++  pw_mark_dirty ();
++  pthread_mutex_unlock (&pw_lock);
++}
++
++void
++_pango_fc_prewarm_note_rendered (PangoFont *font, PangoGlyph glyph)
++{
++  PwTag *t = pw_tag_of (font);
++  if (!t || (glyph & PANGO_GLYPH_UNKNOWN_FLAG) || glyph > 0xffffff || t->glyphs.n >= PW_MAX_GLYPHS ||
++      pw_set_find (&t->glyphs, glyph) >= 0)
++    return;
++  pthread_mutex_lock (&pw_lock);
++  if (pw_set_add (&t->glyphs, glyph, PW_MAX_GLYPHS))
++    pw_mark_dirty ();
++  pthread_mutex_unlock (&pw_lock);
++}
+--- a/pango/pangofc-private.h
++++ b/pango/pangofc-private.h
+@@ -144,6 +144,23 @@
+     *yscale = minor;
+ }
+ 
++/* Dota 2 Launcher (textlibs), added 2026-12-01: the font pre-warm (pangofc-prewarm.c, included at the end of
++ * pangofc-fontmap.c). Internal names: the library exports only pango_* names. */
++typedef struct _PangoFcPrewarmEntry PangoFcPrewarmEntry;
++struct _PangoFcFontset;
++void _pango_fc_prewarm_check (PangoFcFontMap *fcfontmap);
++void _pango_fc_prewarm_fontset_new (struct _PangoFcFontset *fontset, PangoContext *context,
++				    const PangoFontDescription *desc, PangoLanguage *language);
++void _pango_fc_prewarm_seen (PangoFcFontMap *fcfontmap, struct _PangoFcFontset *fontset);
++void _pango_fc_prewarm_font_loaded (struct _PangoFcFontset *fontset, PangoFont *font, guint index);
++void _pango_fc_prewarm_release (PangoFcFontMap *fcfontmap);
++void _pango_fc_prewarm_closed (PangoFcFontMap *fcfontmap);
++void _pango_fc_prewarm_note_chars (PangoFont *font, const char *text, int length);
++void _pango_fc_prewarm_note_metrics (PangoFont *font, PangoLanguage *language);
++void _pango_fc_prewarm_note_rendered (PangoFont *font, PangoGlyph glyph);
++gboolean _pango_ft2_new_face_is_substituted (void);
++void _pango_ft2_prewarm_render_glyph (PangoFont *font, PangoGlyph glyph);
++
+ G_END_DECLS
+ 
+ #endif /* __PANGOFC_PRIVATE_H__ */
+--- a/pango/pangoft2-render.c
++++ b/pango/pangoft2-render.c
+@@ -35,6 +35,7 @@
+ #include <math.h>
+ 
+ #include "pangoft2-private.h"
++#include "pangofc-private.h"
+ 
+ /* for compatibility with older freetype versions */
+ #ifndef FT_LOAD_TARGET_MONO
+@@ -365,6 +366,7 @@
+ 
+   if (add_glyph_to_cache)
+     {
++      _pango_fc_prewarm_note_rendered (font, glyph); /* Dota 2 Launcher (textlibs), 2026-12-01: pangofc-prewarm.c */
+       _pango_ft2_font_set_glyph_cache_destroy (font,
+ 					       (GDestroyNotify) pango_ft2_free_rendered_glyph);
+       _pango_ft2_font_set_cache_glyph_data (font,
+@@ -744,4 +746,22 @@
+ {
+   pango_ft2_render_transformed (bitmap, NULL, font, glyphs, x * PANGO_SCALE, y * PANGO_SCALE);
+ }
++
++
++/* Dota 2 Launcher (textlibs), added 2026-12-01: the font pre-warm (pangofc-prewarm.c) renders a glyph the game rendered
++ * in an earlier run into the font's glyph cache, as pango_ft2_renderer_draw_glyph does on a miss. */
++void
++_pango_ft2_prewarm_render_glyph (PangoFont *font,
++				 PangoGlyph glyph)
++{
++  PangoFT2RenderedGlyph *rendered;
+ 
++  if (!PANGO_FT2_IS_FONT (font) || (glyph & PANGO_GLYPH_UNKNOWN_FLAG) ||
++      _pango_ft2_font_get_cache_glyph_data (font, glyph))
++    return;
++  rendered = pango_ft2_font_render_glyph (font, glyph);
++  if (rendered == NULL)
++    return;
++  _pango_ft2_font_set_glyph_cache_destroy (font, (GDestroyNotify) pango_ft2_free_rendered_glyph);
++  _pango_ft2_font_set_cache_glyph_data (font, glyph, rendered);
++}
+--- a/pango/pangoft2.c
++++ b/pango/pangoft2.c
+@@ -611,4 +611,12 @@
+     return;
+ 
+   PANGO_FT2_FONT (font)->glyph_cache_destroy = destroy_notify;
++}
++
++/* Dota 2 Launcher (textlibs), added 2026-12-01: whether the game replaced FT_New_Face (pango_ft2_new_face_substitute);
++ * the font pre-warm (pangofc-prewarm.c) runs only when this is as it was when the fonts were learned. */
++gboolean
++_pango_ft2_new_face_is_substituted (void)
++{
++  return s_FT_New_Face != FT_New_Face;
+ }

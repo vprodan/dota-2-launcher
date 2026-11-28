@@ -1,0 +1,29 @@
+diff --git a/fossilize_external_replayer_linux.hpp b/fossilize_external_replayer_linux.hpp
+index 828ae86..b9b1476 100644
+--- a/fossilize_external_replayer_linux.hpp
++++ b/fossilize_external_replayer_linux.hpp
+@@ -26,7 +26,9 @@
+ #include <sys/stat.h>
+ #include <sys/socket.h>
+ #include <sys/wait.h>
++#ifdef __linux__
+ #include <sys/prctl.h>
++#endif
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <sched.h>
+@@ -968,12 +970,14 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 	}
+ 	else if (new_pid == 0)
+ 	{
++#ifdef __linux__
+ 		// Kill replayer process immediately if parent application dies.
+ 		if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0)
+ 		{
+ 			LOGE("Failed to set PR_SET_PDEATHSIG, aborting child startup.\n");
+ 			_exit(1);
+ 		}
++#endif
+ 
+ 		// Resolve race condition if parent got reaped too early.
+ 		if (getppid() != parent_pid)

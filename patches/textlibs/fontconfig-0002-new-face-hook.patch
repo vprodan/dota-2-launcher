@@ -1,0 +1,29 @@
+--- a/src/fcfreetype.c
++++ b/src/fcfreetype.c
+@@ -1797,6 +1797,17 @@
+     return NULL;
+ }
+ 
++/* Dota 2 Launcher (textlibs): Valve's FT_New_Face hook, written for this project to behave as the game's
++   libfontconfig does. FcFreeTypeQuery opens fonts through a function pointer that the game replaces, so that
++   it can open its encrypted .uifont files from memory. Here a NULL pointer puts FT_New_Face back. */
++typedef FT_Error (*fc_ft_new_face_fn) (FT_Library, const char *, FT_Long, FT_Face *);
++static fc_ft_new_face_fn s_FT_New_Face = FT_New_Face;
++__attribute__((visibility("default"))) void
++fontconfig_ft2_new_face_substitute (fc_ft_new_face_fn fn)
++{
++    s_FT_New_Face = fn ? fn : FT_New_Face;
++}
++
+ FcPattern *
+ FcFreeTypeQuery(const FcChar8	*file,
+ 		int		id,
+@@ -1810,7 +1821,7 @@
+     if (FT_Init_FreeType (&ftLibrary))
+ 	return NULL;
+ 
+-    if (FT_New_Face (ftLibrary, (char *) file, id, &face))
++    if (s_FT_New_Face (ftLibrary, (char *) file, id, &face))
+ 	goto bail;
+ 
+     *count = face->num_faces;

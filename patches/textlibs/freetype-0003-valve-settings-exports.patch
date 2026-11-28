@@ -1,0 +1,25 @@
+--- a/src/smooth/ftsmooth.c
++++ b/src/smooth/ftsmooth.c
+@@ -4255,3 +4255,22 @@
+ 
+ 
+ /* END */
++
++/* Dota 2 Launcher (textlibs): the Infinality settings symbols the game's libfreetype.dylib exports, written for
++   this project so that the library exports the same names (nothing imports them). The values are the constants
++   the game's library uses; the patch's own code reads the same values through freetype-valve-inf-settings.h. */
++struct valve_inf_ft_settings { const char *filter; int v[18]; };
++__attribute__((visibility("default"))) const char *s_pchFilterString = "20 25 38 25 05";
++__attribute__((visibility("default"))) struct valve_inf_ft_settings INF_FT_Settings;
++__attribute__((visibility("default"))) void SETUP_INFINALITY_FT_Settings( void )
++{
++  static int initialize = 0;
++  if ( initialize ) return;
++  initialize = 1;
++  INF_FT_Settings.filter = s_pchFilterString;
++  { static const int v[] = { 0, 100, 10, 25, 100, 0, 0, 0 };
++    int i; for ( i = 0; i < 8; i++ ) INF_FT_Settings.v[i] = v[i]; }
++  *(const char **)&INF_FT_Settings.v[8] = "1000 160";
++  { static const int w[] = { 0, 20, 1, 0, 100, 30, 1, 0 };
++    int i; for ( i = 0; i < 8; i++ ) INF_FT_Settings.v[10 + i] = w[i]; }
++}

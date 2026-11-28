@@ -1,0 +1,27 @@
+--- a/pango/pangoft2.c
++++ b/pango/pangoft2.c
+@@ -274,10 +274,20 @@
+ 
+       set_transform (ft2font);
+ 
+-      error = FT_Set_Char_Size (ft2font->face,
+-				PANGO_PIXELS_26_6 (ft2font->size),
+-				PANGO_PIXELS_26_6 (ft2font->size),
+-				0, 0);
++      /* Dota 2 Launcher (textlibs), changed 2026-12-01: as the game's libpangoft2: the face is sized with
++       * FT_Request_Size, one pixel (64 in 26.6) below the font's size, at 72 dpi (the
++       * resolution FT_Set_Char_Size uses for 0), and without FT_Set_Char_Size's floor
++       * of one pixel. The warning keeps upstream's text. */
++      {
++	FT_Size_RequestRec request;
++
++	request.type = FT_SIZE_REQUEST_TYPE_NOMINAL;
++	request.width = PANGO_PIXELS_26_6 (ft2font->size) - 64;
++	request.height = PANGO_PIXELS_26_6 (ft2font->size) - 64;
++	request.horiResolution = 72;
++	request.vertResolution = 72;
++	error = FT_Request_Size (ft2font->face, &request);
++      }
+       if (error)
+ 	g_warning ("Error in FT_Set_Char_Size: %d", error);
+     }

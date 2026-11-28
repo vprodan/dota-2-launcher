@@ -1,0 +1,40 @@
+# Claude Code: the project instructions (.claude/CLAUDE.md), agents, hooks and skills are tracked;
+# per-machine settings and agent worktrees are not
+.claude/settings.local.json
+.claude/worktrees/
+
+# The ValveResourceFormat CLI `make` downloads (bundled into the app); vendor/Fossilize is a tracked submodule
+vendor/vrf/
+# The experimental KosmicKrisp driver's sources and build (`make kosmickrisp`, src/kosmickrisp/build-driver.sh)
+vendor/kosmickrisp/
+# The experimental text libraries' sources, build and output (`make textlibs`, src/textlibs/build.sh)
+vendor/textlibs/
+
+# Build output
+dist/
+src/capture-hook/bin/
+src/bin/
+experiments/bin/
+experiments/**/bin/
+
+# All private and generated data in one folder (.local/README.md): experiment output (holds
+# Valve-derived data), replays, working notes, retired tools
+/.local/
+
+# The local code index of the CodeGraph tool (`codegraph init`); per machine
+/.codegraph/
+
+.DS_Store
+__pycache__/
+
+# Backstop: game-derived data never belongs in the repository (captures, caches, shaders)
+*.foz
+*.blob
+*.metallib
+*.vcs
+*.spv
+*.vcs_c
+*.msl
+*.dem
+*.vpk
+shaders.cache

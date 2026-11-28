@@ -1,0 +1,16 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index 07c3ffd..e3f69fc 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -1836,7 +1836,10 @@ struct ThreadedReplayer : StateCreatorInterface
+ 	{
+ 		if (device && disk_pipeline_cache)
+ 		{
+-			if (!opts.on_disk_pipeline_cache_path.empty())
++			// Dota 2 Launcher: FOSSILIZE_PIPELINE_CACHE_READONLY=1 uses the on-disk cache as input only
++			// (many short passes over one installed cache must not rewrite it each time).
++			const char *readonly_env = getenv("FOSSILIZE_PIPELINE_CACHE_READONLY");
++			if (!opts.on_disk_pipeline_cache_path.empty() && !(readonly_env && strcmp(readonly_env, "1") == 0))
+ 			{
+ 				size_t pipeline_cache_size = 0;
+ 				if (vkGetPipelineCacheData(device->get_device(), disk_pipeline_cache, &pipeline_cache_size, nullptr) == VK_SUCCESS)

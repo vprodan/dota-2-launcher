@@ -1,0 +1,82 @@
+--- a/pango/pangoft2.c
++++ b/pango/pangoft2.c
+@@ -365,34 +365,13 @@
+ 
+   if (glyph & PANGO_GLYPH_UNKNOWN_FLAG)
+     {
+-      PangoFontMetrics *metrics = pango_font_get_metrics (font, NULL);
+-
+-      if (metrics)
+-	{
+-	  if (ink_rect)
+-	    {
+-	      ink_rect->x = PANGO_SCALE;
+-	      ink_rect->width = metrics->approximate_char_width - 2 * PANGO_SCALE;
+-	      ink_rect->y = - (metrics->ascent - PANGO_SCALE);
+-	      ink_rect->height = metrics->ascent + metrics->descent - 2 * PANGO_SCALE;
+-	    }
+-	  if (logical_rect)
+-	    {
+-	      logical_rect->x = 0;
+-	      logical_rect->width = metrics->approximate_char_width;
+-	      logical_rect->y = -metrics->ascent;
+-	      logical_rect->height = metrics->ascent + metrics->descent;
+-	    }
+-
+-	  pango_font_metrics_unref (metrics);
+-	}
+-      else
+-	{
+-	  if (ink_rect)
+-	    ink_rect->x = ink_rect->y = ink_rect->height = ink_rect->width = 0;
+-	  if (logical_rect)
+-	    logical_rect->x = logical_rect->y = logical_rect->height = logical_rect->width = 0;
+-	}
++      /* Dota 2 Launcher (textlibs), changed 2026-12-01: as the game's libpangoft2: a glyph the font does not
++       * have takes no space (upstream: the size of the box drawn for it, from the font's
++       * metrics). pango_ft2_font_render_glyph draws nothing for it. */
++      if (ink_rect)
++	ink_rect->x = ink_rect->y = ink_rect->height = ink_rect->width = 0;
++      if (logical_rect)
++	logical_rect->x = logical_rect->y = logical_rect->height = logical_rect->width = 0;
+       return;
+     }
+ 
+--- a/pango/pangoft2-render.c
++++ b/pango/pangoft2-render.c
+@@ -202,23 +202,10 @@
+ 
+   if (glyph_index & PANGO_GLYPH_UNKNOWN_FLAG)
+     {
+-      PangoFT2RenderedGlyph *box;
+-      PangoFontMetrics *metrics;
+-
+-      if (!font)
+-	goto generic_box;
+-
+-      metrics = pango_font_get_metrics (font, NULL);
+-      if (!metrics)
+-	goto generic_box;
+-
+-      box = pango_ft2_font_render_box_glyph (PANGO_PIXELS (metrics->approximate_char_width),
+-					     PANGO_PIXELS (metrics->ascent + metrics->descent),
+-					     PANGO_PIXELS (metrics->ascent),
+-					     invalid_input);
+-      pango_font_metrics_unref (metrics);
+-
+-      return box;
++      /* Dota 2 Launcher (textlibs), changed 2026-12-01: as the game's libpangoft2: nothing is drawn for a
++       * glyph the font does not have (upstream: a box of the font's size). The renderer
++       * skips a NULL glyph; pango_ft2_font_get_glyph_extents gives it no size. */
++      return NULL;
+     }
+ 
+   face = pango_ft2_font_get_face (font);
+@@ -251,7 +238,6 @@
+     }
+   else
+     {
+-generic_box:
+       return  pango_ft2_font_render_box_glyph (PANGO_UNKNOWN_GLYPH_WIDTH,
+ 					       PANGO_UNKNOWN_GLYPH_HEIGHT,
+ 					       PANGO_UNKNOWN_GLYPH_HEIGHT,

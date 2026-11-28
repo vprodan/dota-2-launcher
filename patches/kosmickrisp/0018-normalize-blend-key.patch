@@ -1,0 +1,33 @@
+Dota 2 Launcher: keep a colour attachment's blend factors and operations out of the fragment shader's key when its
+blending is statically off (they take no part in the shader or the Metal pipeline, and applications leave arbitrary
+values there), so equal pipelines share one cached shader and a cache built from normalized create infos is hit.
+FINDINGS 2026-11-28 / 2026-11-29. MIT, as the file it changes.
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 7355f672..90228cd3 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -173,8 +173,22 @@ kk_populate_fs_key(struct kk_fs_key *key,
+       key->ds = *(state->ds);
+ 
+    /* Blend state gets [de]serialized, so we need to hash it */
+-   if (state->cb)
++   if (state->cb) {
+       key->color_blend = *(state->cb);
++      /* The factors and operations of an attachment whose blending is statically off take no part in the shader or
++       * the Metal pipeline, and applications leave arbitrary values there: keep them out of the key, so equal
++       * pipelines share one cached shader (and a cache built from normalized create infos is hit). */
++      if (!BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_CB_BLEND_ENABLES)) {
++         for (uint32_t i = 0; i < MESA_VK_MAX_COLOR_ATTACHMENTS; i++) {
++            struct vk_color_blend_attachment_state *att = &key->color_blend.attachments[i];
++            if (att->blend_enable)
++               continue;
++            att->src_color_blend_factor = att->dst_color_blend_factor = 0;
++            att->src_alpha_blend_factor = att->dst_alpha_blend_factor = 0;
++            att->color_blend_op = att->alpha_blend_op = 0;
++         }
++      }
++   }
+ 
+    if (state->ms) {
+       key->rasterization_samples = state->ms->rasterization_samples;

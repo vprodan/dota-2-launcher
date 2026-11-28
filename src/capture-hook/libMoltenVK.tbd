@@ -1,0 +1,15 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '@rpath/libMoltenVK.dylib'
+current-version: 1.0.0
+exports:
+  - targets:     [ x86_64-macos ]
+    symbols:     [ _vkCreateComputePipelines, _vkCreateDescriptorSetLayout, _vkCreateDevice,
+                   _vkCreateGraphicsPipelines, _vkCreateInstance, _vkCreatePipelineCache,
+                   _vkCreatePipelineLayout, _vkCreateRenderPass, _vkCreateRenderPass2,
+                   _vkCreateSampler, _vkCreateShaderModule, _vkDestroyDevice,
+                   _vkDestroyPipelineCache, _vkEnumeratePhysicalDevices, _vkGetDeviceProcAddr,
+                   _vkGetInstanceProcAddr, _vkGetPhysicalDeviceProperties, _vkGetPipelineCacheData,
+                   _vkMergePipelineCaches, _vkSetMoltenVKConfigurationMVK, _vk_icdGetInstanceProcAddr ]
+...

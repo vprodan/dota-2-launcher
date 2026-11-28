@@ -1,0 +1,31 @@
+--- a/pango/pangofc-font.c
++++ b/pango/pangofc-font.c
+@@ -1012,21 +1012,25 @@
+ 	{
+ 	  logical_rect->x = 0;
+ 	  logical_rect->width = PANGO_UNITS_26_6 (gm->horiAdvance);
++	  /* Dota 2 Launcher (textlibs), changed 2026-12-01: as the game's libpangoft2: a glyph's logical height
++	   * is the font's line height (FreeType's height, in the game's FreeType the line
++	   * metrics Valve chose), not ascender - descender. The top stays at the ascender. */
+ 	  if (fcfont->is_hinted ||
+ 	      (face->face_flags & FT_FACE_FLAG_SCALABLE) == 0)
+ 	    {
+ 	      logical_rect->y = - PANGO_UNITS_26_6 (face->size->metrics.ascender);
+-	      logical_rect->height = PANGO_UNITS_26_6 (face->size->metrics.ascender - face->size->metrics.descender);
++	      logical_rect->height = PANGO_UNITS_26_6 (face->size->metrics.height);
+ 	    }
+ 	  else
+ 	    {
+-	      FT_Fixed ascender, descender;
++	      FT_Fixed ascender, descender, height;
+ 
+ 	      ascender = FT_MulFix (face->ascender, face->size->metrics.y_scale);
+ 	      descender = FT_MulFix (face->descender, face->size->metrics.y_scale);
++	      height = FT_MulFix (face->height, face->size->metrics.y_scale);
+ 
+ 	      logical_rect->y = - PANGO_UNITS_26_6 (ascender);
+-	      logical_rect->height = PANGO_UNITS_26_6 (ascender - descender);
++	      logical_rect->height = PANGO_UNITS_26_6 (height);
+ 	    }
+ 	}
+     }

@@ -1,0 +1,474 @@
+Dota 2 Launcher: store each MSL text of the shader cache once. A cached shader's key hashes the whole graphics state,
+so one text was stored under many keys (Dota 2: 7,041 distinct texts in 955,922 stored ones), and a vertex shader's
+entry also carried every other stage's text. kk_msl_serialize now writes a text's blake3 digest and length; every
+distinct text is one disk cache entry of its own, under a key from a namespace and the digest. kk_msl_deserialize
+reads it from a per-device table (kk_device::msl_texts, its own lock, 64 MB of texts at most) or the disk cache and
+checks length and digest; a missing or wrong text is a cache miss (VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT), so the
+runtime translates the shader again. Without a disk cache the text stays inline. Cache format 3 (old caches are not
+read). FINDINGS 2026-11-30, "KosmicKrisp's shader cache with each text stored once". MIT, as the files it changes.
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index af9fd7b..53e465a 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -96,6 +96,21 @@ struct kk_metal_cache {
+    cnd_t cnd;
+ };
+ 
++/* The MSL texts of a device's shaders by the blake3 digest of their text, kept
++ * in kk_shader.c (kk_msl_texts_init): a serialized shader names each of its
++ * texts by digest and every distinct text is one entry of the disk cache, so a
++ * text shared by many shaders is stored once. Entries are never removed (their
++ * flag says the text is in the disk cache or its write is queued); their texts
++ * are, least recently used first, past KK_MSL_TEXTS_MAX_BYTES. The lock is never
++ * held across disk I/O or a Metal call. */
++struct kk_msl_texts {
++   struct hash_table *table;
++   /* Entries holding their text, least recently used first */
++   struct list_head lru;
++   uint64_t bytes;
++   simple_mtx_t lock;
++};
++
+ struct kk_device {
+    struct vk_device vk;
+ 
+@@ -117,6 +132,8 @@ struct kk_device {
+    struct kk_metal_cache msl_libraries;
+    struct kk_metal_cache metal_render_pipelines;
+    struct kk_metal_cache metal_compute_pipelines;
++   /* The serialized shaders' MSL texts by content (kk_msl_serialize) */
++   struct kk_msl_texts msl_texts;
+ 
+    /* Compiling a program's Metal pipelines is the expensive part of creating a
+     * pipeline, and virglrenderer drains a guest's Venus context on one ring
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 79bd000..3273021 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -984,7 +984,8 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+ 
+    _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
+                        sizeof(instance->driver_build_sha));
+-   const uint32_t cache_format_version = 2;
++   /* 3: shaders name their MSL texts by digest (kk_msl_serialize) */
++   const uint32_t cache_format_version = 3;
+    _mesa_blake3_update(&blake3_ctx, &cache_format_version,
+                        sizeof(cache_format_version));
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 90228cd..6a0771e 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -33,6 +33,9 @@
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_pipeline.h"
+ 
++#include "util/disk_cache.h"
++#include "util/hash_table.h"
++#include "util/list.h"
+ #include "util/u_atomic.h"
+ 
+ #include <unistd.h>
+@@ -1691,6 +1694,262 @@ kk_metal_compute_key_equal(const void *a, const void *b)
+           strcmp(x->entrypoint, y->entrypoint) == 0;
+ }
+ 
++/* Shader texts stored once (kk_device::msl_texts). A shader's key hashes the
++ * whole graphics state, so one MSL text is the text of many cached shaders
++ * (Dota 2: 7,041 distinct texts in 955,922 stored ones, 287 MB of 30.7 GB), and
++ * a vertex shader's entry also carries every other stage's text. The serialized
++ * shader names each text by its blake3 digest instead, and every distinct text
++ * is one disk cache entry of its own, under a key derived from a namespace and
++ * the digest, so it cannot be taken for a shader's entry. A text that cannot be
++ * found or does not match its digest makes the shader a cache miss
++ * (VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT): the runtime then translates it
++ * again, and serializing it again stores the text. That covers a shader entry
++ * written before its text (both writes are queued) and an application's pipeline
++ * cache data that outlives the disk cache. Without a disk cache the text is
++ * written inline, as before. */
++#define KK_MSL_TEXT_INLINE    0u
++#define KK_MSL_TEXT_BY_DIGEST 1u
++/* Texts held in memory, so the many shaders that share a text read it from the
++ * disk cache once */
++#define KK_MSL_TEXTS_MAX_BYTES (64ull << 20)
++
++static const char kk_msl_text_namespace[] = "kosmickrisp msl text 1";
++
++struct kk_msl_text {
++   blake3_hash digest;
++   /* The text's length with its terminating NUL */
++   uint32_t length;
++   /* In the disk cache, or its write queued by this process */
++   bool stored;
++   /* NULL when not held in memory */
++   char *text;
++   struct list_head link;
++};
++
++static uint32_t
++kk_msl_text_hash(const void *key)
++{
++   uint32_t hash;
++   memcpy(&hash, key, sizeof(hash));
++   return hash;
++}
++
++static bool
++kk_msl_text_equal(const void *a, const void *b)
++{
++   return memcmp(a, b, sizeof(blake3_hash)) == 0;
++}
++
++static bool
++kk_msl_texts_init(struct kk_device *dev)
++{
++   struct kk_msl_texts *texts = &dev->msl_texts;
++   texts->table =
++      _mesa_hash_table_create(NULL, kk_msl_text_hash, kk_msl_text_equal);
++   if (texts->table == NULL)
++      return false;
++   list_inithead(&texts->lru);
++   texts->bytes = 0;
++   simple_mtx_init(&texts->lock, mtx_plain);
++   return true;
++}
++
++static void
++kk_msl_texts_finish(struct kk_device *dev)
++{
++   struct kk_msl_texts *texts = &dev->msl_texts;
++   if (texts->table == NULL)
++      return;
++   hash_table_foreach(texts->table, entry) {
++      struct kk_msl_text *text = entry->data;
++      free(text->text);
++      free(text);
++   }
++   _mesa_hash_table_destroy(texts->table, NULL);
++   texts->table = NULL;
++   simple_mtx_destroy(&texts->lock);
++}
++
++static void
++kk_msl_text_key(struct disk_cache *cache, const blake3_hash digest,
++                cache_key key)
++{
++   uint8_t data[sizeof(kk_msl_text_namespace) + sizeof(blake3_hash)];
++   memcpy(data, kk_msl_text_namespace, sizeof(kk_msl_text_namespace));
++   memcpy(data + sizeof(kk_msl_text_namespace), digest, sizeof(blake3_hash));
++   disk_cache_compute_key(cache, data, sizeof(data), key);
++}
++
++/* With the lock held: the entry of a digest, created when there is none. */
++static struct kk_msl_text *
++kk_msl_text_get_locked(struct kk_msl_texts *texts, const blake3_hash digest,
++                       uint32_t length)
++{
++   struct hash_entry *entry = _mesa_hash_table_search(texts->table, digest);
++   if (entry != NULL)
++      return entry->data;
++
++   struct kk_msl_text *text = calloc(1, sizeof(*text));
++   if (text == NULL)
++      return NULL;
++   memcpy(text->digest, digest, sizeof(text->digest));
++   text->length = length;
++   list_inithead(&text->link);
++   if (_mesa_hash_table_insert(texts->table, text->digest, text) == NULL) {
++      free(text);
++      return NULL;
++   }
++   return text;
++}
++
++/* With the lock held: keeps a text in memory (taking the malloc'ed copy), or
++ * marks it as the most recently used one when it is held already; drops the
++ * least recently used texts past the bound. */
++static void
++kk_msl_text_keep_locked(struct kk_msl_texts *texts, struct kk_msl_text *text,
++                        char *copy)
++{
++   if (text->text != NULL) {
++      free(copy);
++      list_del(&text->link);
++      list_addtail(&text->link, &texts->lru);
++      return;
++   }
++   if (copy == NULL || text->length > KK_MSL_TEXTS_MAX_BYTES) {
++      free(copy);
++      return;
++   }
++   while (texts->bytes + text->length > KK_MSL_TEXTS_MAX_BYTES &&
++          !list_is_empty(&texts->lru)) {
++      struct kk_msl_text *old =
++         list_first_entry(&texts->lru, struct kk_msl_text, link);
++      list_delinit(&old->link);
++      texts->bytes -= old->length;
++      free(old->text);
++      old->text = NULL;
++   }
++   text->text = copy;
++   texts->bytes += text->length;
++   list_addtail(&text->link, &texts->lru);
++}
++
++/* Notes a text being serialized under its digest. Returns false when it has to
++ * be written inline (no disk cache, out of memory); otherwise the text is in
++ * the disk cache, or this call queued its write. */
++static bool
++kk_msl_text_store(struct kk_device *dev, const char *code, uint32_t length,
++                  blake3_hash digest)
++{
++   struct disk_cache *cache = dev->vk.physical->disk_cache;
++   struct kk_msl_texts *texts = &dev->msl_texts;
++   if (cache == NULL || texts->table == NULL)
++      return false;
++
++   _mesa_blake3_compute(code, length - 1, digest);
++
++   /* Kept in memory too: the write is queued, and this process may read the
++    * shader back before it is on disk */
++   char *copy = NULL;
++   simple_mtx_lock(&texts->lock);
++   struct kk_msl_text *text = kk_msl_text_get_locked(texts, digest, length);
++   if (text == NULL || text->length != length) {
++      simple_mtx_unlock(&texts->lock);
++      return false;
++   }
++   const bool put = !text->stored;
++   text->stored = true;
++   const bool held = text->text != NULL;
++   simple_mtx_unlock(&texts->lock);
++
++   if (!held) {
++      copy = malloc(length);
++      if (copy != NULL)
++         memcpy(copy, code, length);
++   }
++   simple_mtx_lock(&texts->lock);
++   kk_msl_text_keep_locked(texts, text, copy);
++   simple_mtx_unlock(&texts->lock);
++
++   if (put) {
++      cache_key key;
++      kk_msl_text_key(cache, digest, key);
++      disk_cache_put(cache, key, code, length, NULL);
++   }
++   return true;
++}
++
++/* A text the disk cache no longer has (evicted, or its queued write was lost):
++ * the next serialization of a shader with this text writes it again. */
++static void
++kk_msl_text_missing(struct kk_msl_texts *texts, const blake3_hash digest)
++{
++   simple_mtx_lock(&texts->lock);
++   struct hash_entry *entry = _mesa_hash_table_search(texts->table, digest);
++   if (entry != NULL)
++      ((struct kk_msl_text *)entry->data)->stored = false;
++   simple_mtx_unlock(&texts->lock);
++}
++
++/* Reads a text named by its digest into code (length bytes): from memory, else
++ * from the disk cache, checked against its length and digest. */
++static VkResult
++kk_msl_text_load(struct kk_device *dev, const blake3_hash digest,
++                 char *code, uint32_t length)
++{
++   struct kk_msl_texts *texts = &dev->msl_texts;
++   struct disk_cache *cache = dev->vk.physical->disk_cache;
++   if (texts->table == NULL)
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++
++   simple_mtx_lock(&texts->lock);
++   struct hash_entry *entry = _mesa_hash_table_search(texts->table, digest);
++   struct kk_msl_text *text = entry != NULL ? entry->data : NULL;
++   if (text != NULL && text->length != length) {
++      simple_mtx_unlock(&texts->lock);
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++   }
++   if (text != NULL && text->text != NULL) {
++      memcpy(code, text->text, length);
++      kk_msl_text_keep_locked(texts, text, NULL);
++      simple_mtx_unlock(&texts->lock);
++      return VK_SUCCESS;
++   }
++   simple_mtx_unlock(&texts->lock);
++
++   if (cache == NULL)
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++
++   cache_key key;
++   kk_msl_text_key(cache, digest, key);
++   size_t size = 0;
++   char *stored = disk_cache_get(cache, key, &size);
++   if (stored == NULL) {
++      kk_msl_text_missing(texts, digest);
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++   }
++
++   blake3_hash check;
++   if (size != length || stored[length - 1] != '\0' ||
++       (_mesa_blake3_compute(stored, length - 1, check),
++        memcmp(check, digest, sizeof(check)) != 0)) {
++      free(stored);
++      kk_msl_text_missing(texts, digest);
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++   }
++   memcpy(code, stored, length);
++
++   simple_mtx_lock(&texts->lock);
++   text = kk_msl_text_get_locked(texts, digest, length);
++   if (text != NULL && text->length == length) {
++      text->stored = true;
++      kk_msl_text_keep_locked(texts, text, stored);
++      stored = NULL;
++   }
++   simple_mtx_unlock(&texts->lock);
++   free(stored);
++   return VK_SUCCESS;
++}
++
+ /* The tables are created with the device: shaders are compiled into them from
+  * the pool, which starts right after. */
+ bool
+@@ -1701,9 +1960,13 @@ kk_metal_caches_init(struct kk_device *dev)
+    if (env != NULL)
+       max = MAX2(1, atoi(env));
+ 
++   if (!kk_msl_texts_init(dev))
++      return false;
+    if (!kk_metal_cache_init(&dev->msl_libraries, kk_msl_library_key_hash,
+-                            kk_msl_library_key_equal, free, max))
++                            kk_msl_library_key_equal, free, max)) {
++      kk_msl_texts_finish(dev);
+       return false;
++   }
+    if (!kk_metal_cache_init(&dev->metal_render_pipelines,
+                             kk_metal_render_key_hash,
+                             kk_metal_render_key_equal,
+@@ -1724,6 +1987,7 @@ kk_metal_caches_finish(struct kk_device *dev)
+    kk_metal_cache_finish(&dev->metal_render_pipelines);
+    kk_metal_cache_finish(&dev->metal_compute_pipelines);
+    kk_metal_cache_finish(&dev->msl_libraries);
++   kk_msl_texts_finish(dev);
+ }
+ 
+ /* The compiled library of an MSL source, from the device's table or compiled
+@@ -2555,41 +2819,59 @@ kk_has_gs_main(const struct kk_shader_info *info)
+             BITFIELD_BIT(MESA_SHADER_GEOMETRY)));
+ }
+ 
++/* A text is written as its digest when the disk cache can hold it
++ * (kk_msl_text_store), else inline. */
+ static void
+-kk_msl_serialize(const struct msl_compile_data *data, struct blob *blob)
++kk_msl_serialize(struct kk_device *dev, const struct msl_compile_data *data,
++                 struct blob *blob)
+ {
+    uint32_t entrypoint_length = strlen(data->entrypoint_name) + 1;
+    uint32_t code_length = strlen(data->code) + 1;
++   blake3_hash digest;
++   const bool by_digest =
++      kk_msl_text_store(dev, data->code, code_length, digest);
+    blob_write_uint32(blob, entrypoint_length);
+    blob_write_uint32(blob, code_length);
++   blob_write_uint32(blob, by_digest ? KK_MSL_TEXT_BY_DIGEST
++                                     : KK_MSL_TEXT_INLINE);
+    blob_write_bytes(blob, data->entrypoint_name, entrypoint_length);
+-   blob_write_bytes(blob, data->code, code_length);
++   if (by_digest)
++      blob_write_bytes(blob, digest, sizeof(digest));
++   else
++      blob_write_bytes(blob, data->code, code_length);
+ }
+ 
+ static bool
+ kk_shader_serialize(struct vk_device *vk_dev, const struct vk_shader *vk_shader,
+                     struct blob *blob)
+ {
++   struct kk_device *dev = container_of(vk_dev, struct kk_device, vk);
+    struct kk_shader *shader = container_of(vk_shader, struct kk_shader, vk);
+ 
+    blob_write_bytes(blob, &shader->info, sizeof(shader->info));
+-   kk_msl_serialize(&shader->msl_data[shader->info.stage], blob);
++   kk_msl_serialize(dev, &shader->msl_data[shader->info.stage], blob);
+    if (shader->info.stage == MESA_SHADER_VERTEX) {
+       u_foreach_bit(stage, shader->info.vs.additional_stages_bits) {
+-         kk_msl_serialize(&shader->msl_data[stage], blob);
++         kk_msl_serialize(dev, &shader->msl_data[stage], blob);
+       }
+    }
+    if (kk_has_gs_main(&shader->info))
+-      kk_msl_serialize(&shader->gs_main, blob);
++      kk_msl_serialize(dev, &shader->gs_main, blob);
+ 
+    return !blob->out_of_memory;
+ }
+ 
+ static VkResult
+-kk_msl_deserialize(struct blob_reader *blob, struct msl_compile_data *data)
++kk_msl_deserialize(struct kk_device *dev, struct blob_reader *blob,
++                   struct msl_compile_data *data)
+ {
+    const uint32_t entrypoint_length = blob_read_uint32(blob);
+    const uint32_t code_length = blob_read_uint32(blob);
++   const uint32_t storage = blob_read_uint32(blob);
++   if (blob->overrun || entrypoint_length == 0 || code_length == 0 ||
++       (storage != KK_MSL_TEXT_INLINE && storage != KK_MSL_TEXT_BY_DIGEST))
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++
+    data->entrypoint_name = ralloc_array(NULL, char, entrypoint_length);
+    if (data->entrypoint_name == NULL)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+@@ -2599,9 +2881,16 @@ kk_msl_deserialize(struct blob_reader *blob, struct msl_compile_data *data)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+    blob_copy_bytes(blob, (void *)data->entrypoint_name, entrypoint_length);
++   if (storage == KK_MSL_TEXT_BY_DIGEST) {
++      blake3_hash digest;
++      blob_copy_bytes(blob, digest, sizeof(digest));
++      if (blob->overrun)
++         return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++      return kk_msl_text_load(dev, digest, data->code, code_length);
++   }
+    blob_copy_bytes(blob, (void *)data->code, code_length);
+ 
+-   if (blob->overrun)
++   if (blob->overrun || data->code[code_length - 1] != '\0')
+       return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
+ 
+    return VK_SUCCESS;
+@@ -2625,22 +2914,25 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+    if (shader == NULL)
+       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+-   VkResult result = kk_msl_deserialize(blob, &shader->msl_data[info.stage]);
++   /* Set first, so a failed read below frees what it allocated: a text that is
++    * not in the disk cache is a cache miss (kk_msl_text_load) */
++   shader->info = info;
++
++   VkResult result =
++      kk_msl_deserialize(dev, blob, &shader->msl_data[info.stage]);
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
+-   shader->info = info;
+-
+    if (shader->info.stage == MESA_SHADER_VERTEX) {
+       u_foreach_bit(stage, shader->info.vs.additional_stages_bits) {
+-         result = kk_msl_deserialize(blob, &shader->msl_data[stage]);
++         result = kk_msl_deserialize(dev, blob, &shader->msl_data[stage]);
+          if (result != VK_SUCCESS)
+             goto fail;
+       }
+    }
+ 
+    if (kk_has_gs_main(&info)) {
+-      result = kk_msl_deserialize(blob, &shader->gs_main);
++      result = kk_msl_deserialize(dev, blob, &shader->gs_main);
+       if (result != VK_SUCCESS)
+          goto fail;
+    }

@@ -1,0 +1,18 @@
+--- a/src/base/ftsynth.c
++++ b/src/base/ftsynth.c
+@@ -127,6 +127,15 @@
+     if ( slot->format == FT_GLYPH_FORMAT_OUTLINE )
+     {
+       /* ignore error */
++      /* Dota 2 Launcher (textlibs): the Infinality patch's hunk for this block was written for */
++      /* an older text of it (no braces, no cast) and does not apply; the same change by hand.   */
++#ifdef FT_CONFIG_OPTION_INFINALITY_PATCHSET
++      if ( use_various_tweaks )
++        (void)FT_Outline_EmboldenXY( &slot->outline,
++                                     xstr,
++                                     FT_PIX_FLOOR( ystr ) );
++      else
++#endif
+       (void)FT_Outline_EmboldenXY( &slot->outline, xstr, ystr );
+     }
+     else /* slot->format == FT_GLYPH_FORMAT_BITMAP */
