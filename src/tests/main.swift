@@ -1428,6 +1428,16 @@ section("Steam's launch option: VDF, the account, the state, the texts") {
                             executable: NSHomeDirectory() + "/x/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher") == .set, "$HOME in the program's path is the home folder")
     check(launchOptionState("~/x/Dota2Launcher %command%", executable: NSHomeDirectory() + "/x/Dota2Launcher") == .set, "a leading ~ too")
     check(launchOptionState("\"$APPS/Dota2Launcher\" %command%", executable: "/a/Dota2Launcher") == .unknown, "another variable: unknown, not another command")
+    check(launchOptionText(executable: "/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher")
+          == "\"/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher\" %command%", "the launch option's text: the program in quotes, then %command%")
+    check(launchOptionGuide(.textLibs, executable: "/a b/x").copyText == "\"/a b/x\" %command%"
+          && launchOptionGuide(.kosmicKrisp, executable: "/a b/x", state: .notSet).copyText == "\"/a b/x\" %command%", "both guides offer it for copying")
+    check(launchOptionState(launchOptionText(executable: "/a b/x"), executable: "/a b/x") == .set, "the copied text, pasted into Steam, reads as set")
+    check(launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: true, workDue: false), "Steam's launch option while the app is open: the game at once")
+    check(launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: true, workDue: true), "the open copy chose to start with work due: at once too")
+    check(launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: false, workDue: false), "Steam's own Play with nothing due: at once, no window")
+    check(!launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: false, workDue: true), "Steam's own Play with work due: the window, to run or skip it")
+    check(!launchOptionStartsAtOnce(viaSteamOption: false, otherCopyOpen: true, workDue: false), "a copy opened by hand is not a start of the game")
     check(sectionsShownHeight(content: 300, screen: 1400, fixed: 330) == 300, "sections that fit are shown whole")
     check(sectionsShownHeight(content: 760, screen: 900, fixed: 330) == 570, "taller than the screen has room for: the room, and they scroll")
     check(sectionsShownHeight(content: 760, screen: 400, fixed: 330) == 120, "never less than 120 points of sections")
@@ -1713,6 +1723,281 @@ section("prepare fonts: the row's sheets and texts") {
     check(prepareFontsNotice(failure: "Dota 2 is running", seconds: 3, learned: 0, derived: 0).hasPrefix("Prepare fonts stopped: Dota 2 was started.") &&
           prepareFontsNotice(failure: "stopped", seconds: 3, learned: 0, derived: 0) == "Prepare fonts stopped; the fonts file is as before." &&
           prepareFontsNotice(failure: "x", seconds: 3, learned: 0, derived: 0) == "Prepare fonts failed: x.", "stopped and failed")
+}
+
+// MARK: - The app's own updates (Help.swift; AppUpdate.swift does the requests and the install)
+
+section("app update: versions") {
+    check(parseAppVersion("1.0.10") == [1, 0, 10] && parseAppVersion("v1.2.0") == [1, 2, 0] && parseAppVersion("V2.0") == [2, 0], "versions and tags")
+    for bad in ["", "v", "1", "1.", ".1", "1..2", "1.2.0-beta", "1.2.x", "1.2.3.4.5", "vv1.2", "1.2 ", " 1.2", "1.0.1234567", "+1.2", "-1.2", "1.٣"] {
+        check(parseAppVersion(bad) == nil, "not a version: \"\(bad)\"")
+    }
+    check(isNewerVersion("1.0.10", than: "1.0.9") && !isNewerVersion("1.0.9", than: "1.0.10"), "1.0.10 is newer than 1.0.9 (numbers, not text)")
+    check(isNewerVersion("v1.1.0", than: "1.0.2") && isNewerVersion("2.0", than: "1.9.9"), "a leading v; fewer parts")
+    check(!isNewerVersion("1.1", than: "1.1.0") && !isNewerVersion("1.1.0", than: "1.1"), "1.1 and 1.1.0 are equal")
+    check(!isNewerVersion("1.2.0-beta", than: "1.1.0") && !isNewerVersion("9.9.9", than: "garbage") && !isNewerVersion("1.10a", than: "1.0"),
+          "anything unparsable is not newer, either way round")
+    check(!isNewerVersion("1.1.0", than: "1.1.0"), "the same version is not newer")
+}
+
+/// A release answer in the API's form.
+func releaseJSON(tag: String = "v1.2.0", page: String = "https://github.com/vprodan/dota-2-launcher/releases/tag/v1.2.0",
+                 assets: [[String: Any]]? = nil) -> Data {
+    let zip: [String: Any] = ["name": "Dota2Launcher-1.2.0.zip", "size": 76_547_009,
+                              "browser_download_url": "https://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                              "digest": "sha256:287AE86A8F9864A1AA2920D72B9301062CF66E3DC3821A351FAEEA57676F1940"]
+    let pango: [String: Any] = ["name": "pango-1.36.8.tar.xz", "size": 1_033_528,
+                                "browser_download_url": "https://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/pango-1.36.8.tar.xz",
+                                "digest": "sha256:18dbb51b8ae12bae0ab7a958e7cf3317c9acfc8a1e1103ec2f147164a0fc2d07"]
+    let top: [String: Any] = ["tag_name": tag, "html_url": page, "body": "notes", "assets": assets ?? [pango, zip]]
+    return try! JSONSerialization.data(withJSONObject: top)
+}
+func zipAsset(_ change: (inout [String: Any]) -> Void) -> [[String: Any]] {
+    var a: [String: Any] = ["name": "Dota2Launcher-1.2.0.zip", "size": 1000,
+                            "browser_download_url": "https://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                            "digest": "sha256:" + String(repeating: "ab", count: 32)]
+    change(&a)
+    return [a]
+}
+
+section("app update: the release answer, also hostile ones") {
+    let good = parseRelease(releaseJSON())
+    check(good.problem == nil && good.release?.version == "1.2.0" && good.release?.tag == "v1.2.0", "the version from the tag")
+    check(good.release?.zipName == "Dota2Launcher-1.2.0.zip" && good.release?.zipBytes == 76_547_009, "the zip asset, not the Pango source")
+    check(good.release?.sha256 == "287ae86a8f9864a1aa2920d72b9301062cf66e3dc3821a351faeea57676f1940", "the digest in lowercase hex")
+    check(good.release?.page == "https://github.com/vprodan/dota-2-launcher/releases/tag/v1.2.0", "the release page")
+    check(parseRelease(releaseJSON(assets: [])).release?.zipURL == nil, "no assets: a release without a zip")
+    check(parseRelease(releaseJSON(assets: zipAsset { $0["digest"] = nil })).release.map { $0.zipURL != nil && $0.sha256 == nil } == true,
+          "a missing digest: the zip is known, the digest is not (the install refuses)")
+    for bad in ["sha256:abc", "md5:" + String(repeating: "ab", count: 16), "sha256:" + String(repeating: "zz", count: 32), "SHA256:" + String(repeating: "ab", count: 32)] {
+        check(parseRelease(releaseJSON(assets: zipAsset { $0["digest"] = bad })).release?.sha256 == nil, "a malformed digest is none: \(bad)")
+    }
+    let hostileURLs = ["https://evil.example/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                       "http://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                       "https://github.com/someone/else/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                       "https://github.com/vprodan/dota-2-launcher/releases/download/v1.1.0/Dota2Launcher-1.2.0.zip",
+                       "https://github.com.evil.example/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                       "https://user@github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                       "https://github.com:8443/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip",
+                       "https://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/../../../x/Dota2Launcher-1.2.0.zip",
+                       "https://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/%2e%2e/Dota2Launcher-1.2.0.zip",
+                       "https://github.com/vprodan/dota-2-launcher/releases/download/v1.2.0/Dota2Launcher-1.2.0.zip?x=1",
+                       "file:///tmp/Dota2Launcher-1.2.0.zip", "not a url"]
+    for url in hostileURLs {
+        check(parseRelease(releaseJSON(assets: zipAsset { $0["browser_download_url"] = url })).release?.zipURL == nil, "a download not on github.com's release path: \(url)")
+    }
+    check(parseRelease(releaseJSON(assets: zipAsset { $0["name"] = "../Dota2Launcher-1.2.0.zip" })).release?.zipURL == nil &&
+          parseRelease(releaseJSON(assets: zipAsset { $0["name"] = "Dota2Launcher-1.2.0.zip/../x" })).release?.zipURL == nil,
+          "an asset name with ../ is not the zip")
+    check(parseRelease(releaseJSON(assets: zipAsset { $0["name"] = "Dota2Launcher-1.1.0.zip" })).release?.zipURL == nil, "another version's zip is not the zip")
+    for size in [0, -5, updateMaxZipBytes + 1] {
+        check(parseRelease(releaseJSON(assets: zipAsset { $0["size"] = size })).release?.zipURL == nil, "a size out of range: \(size)")
+    }
+    check(parseRelease(releaseJSON(assets: zipAsset { $0["size"] = "1000" })).release?.zipURL == nil, "a size that is not a number")
+    for tag in ["v1.2.0-beta", "latest", "v1.2.x", "", "v1.2.0/../../x"] {
+        let r = parseRelease(releaseJSON(tag: tag))
+        check(r.release == nil && r.problem != nil, "a tag that is not a version: \"\(tag)\"")
+    }
+    check(parseRelease(Data("not json".utf8)).problem == "the answer could not be read" && parseRelease(Data("[1]".utf8)).release == nil &&
+          parseRelease(Data("{}".utf8)).problem == "the answer names no release", "unreadable answers")
+    check(parseRelease(releaseJSON(page: "https://evil.example/x")).release?.page == "https://github.com/vprodan/dota-2-launcher/releases" &&
+          parseRelease(releaseJSON(page: "javascript:alert(1)")).release?.page == "https://github.com/vprodan/dota-2-launcher/releases",
+          "a page not on github.com under the repository: the repository's releases instead")
+    check(releasePageURL("https://github.com/vprodan/dota-2-launcher/releases", repository: updateRepository) == "https://github.com/vprodan/dota-2-launcher/releases" &&
+          releasePageURL("https://github.com/vprodan/dota-2-launcher-evil/releases/x", repository: updateRepository) == "https://github.com/vprodan/dota-2-launcher/releases",
+          "the page's prefix is the repository itself")
+    check(updateRedirectAllowed(URL(string: "https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=y"), api: false) &&
+          updateRedirectAllowed(URL(string: "https://objects.githubusercontent.com/x"), api: false) &&
+          updateRedirectAllowed(URL(string: "https://github.com/x"), api: false), "a download may go to GitHub's asset storage")
+    check(!updateRedirectAllowed(URL(string: "https://evil.example/x"), api: false) && !updateRedirectAllowed(URL(string: "http://objects.githubusercontent.com/x"), api: false) &&
+          !updateRedirectAllowed(URL(string: "https://release-assets.githubusercontent.com.evil.example/x"), api: false) &&
+          !updateRedirectAllowed(URL(string: "https://u:p@objects.githubusercontent.com/x"), api: false) &&
+          !updateRedirectAllowed(nil, api: false), "nowhere else, never plain http or with a user")
+    check(updateRedirectAllowed(URL(string: "https://api.github.com/repositories/1/releases/latest"), api: true) &&
+          !updateRedirectAllowed(URL(string: "https://github.com/x"), api: true), "the API's answer only from the API")
+}
+
+section("app update: the kept record and when to check") {
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let rel = parseRelease(releaseJSON()).release!
+    let ok = updateRecordAfterCheck(nil, found: rel, failure: nil, now: now)
+    check(ok.release == rel && ok.failure == nil && ok.releaseChecked == now, "a successful check keeps the release")
+    check(updateRecordParse(updateRecordData(ok)) == ok, "the record reads back as written")
+    let failed = updateRecordAfterCheck(ok, found: nil, failure: "offline", now: now.addingTimeInterval(100))
+    check(failed.release == rel && failed.failure == "offline" && failed.releaseChecked == now && failed.checked == now.addingTimeInterval(100),
+          "a failed check keeps the earlier release and says why")
+    check(updateRecordParse(Data("garbage".utf8)) == nil && updateRecordParse(nil) == nil, "no record, or one that cannot be read")
+    var tampered = ok
+    tampered.release?.zipURL = "https://evil.example/Dota2Launcher-1.2.0.zip"
+    let reread = updateRecordParse(updateRecordData(tampered))
+    check(reread?.release?.version == "1.2.0" && reread?.release?.zipURL == nil && reread?.release?.sha256 == nil, "a changed file: its zip is checked again")
+    tampered = ok
+    tampered.release?.version = "1.2.0-beta"
+    check(updateRecordParse(updateRecordData(tampered))?.release == nil, "a changed file: a version that is not one drops the release")
+    tampered = ok
+    tampered.release?.sha256 = "xyz"
+    check(updateRecordParse(updateRecordData(tampered))?.release?.sha256 == nil, "a changed file: a bad digest is none")
+    func due(setting: Bool = true, steam: Bool = false, quiet: Bool = false, preview: Bool = false, _ r: AppUpdateRecord?, _ at: Date) -> Bool {
+        updateCheckDue(setting: setting, viaSteamOption: steam, quiet: quiet, preview: preview, record: r, now: at)
+    }
+    check(due(nil, now), "never checked: due")
+    check(!due(setting: false, nil, now) && !due(steam: true, nil, now) && !due(quiet: true, nil, now) && !due(preview: true, nil, now),
+          "never with the setting off, in launch-option mode, with --quiet, in the preview")
+    check(!due(ok, now.addingTimeInterval(23 * 3600)) && due(ok, now.addingTimeInterval(24 * 3600)), "a day after a successful check")
+    let failedNow = updateRecordAfterCheck(ok, found: nil, failure: "timed out", now: now)
+    check(!due(failedNow, now.addingTimeInterval(59 * 60)) && due(failedNow, now.addingTimeInterval(3600)), "an hour after a failed one")
+    check(due(ok, now.addingTimeInterval(-60)), "a clock set back: due")
+}
+
+section("app update: the row's texts and the window's line") {
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let rel = parseRelease(releaseJSON()).release!
+    let found = AppUpdateRecord(checked: now.addingTimeInterval(-7200), release: rel, releaseChecked: now.addingTimeInterval(-7200))
+    check(updateStatusText(nil, current: "1.1.0", checking: false, now: now) == "Not checked yet.", "never checked")
+    check(updateStatusText(found, current: "1.1.0", checking: false, now: now) == "Version 1.2.0 is available (you have 1.1.0). Checked 2 h ago.", "newer")
+    check(updateStatusText(found, current: "1.2.0", checking: false, now: now) == "Version 1.2.0 is the latest. Checked 2 h ago.", "the latest")
+    check(updateStatusText(found, current: "1.3.0", checking: false, now: now) == "Version 1.3.0 is newer than the latest release (1.2.0). Checked 2 h ago.",
+          "a build newer than any release")
+    let failed = AppUpdateRecord(checked: now.addingTimeInterval(-120), failure: "offline", release: nil)
+    check(updateStatusText(failed, current: "1.1.0", checking: false, now: now) == "Last check failed; could not check github.com (offline), 2 min ago.", "failed")
+    var failedKept = found
+    failedKept.failure = "timed out"
+    check(updateStatusText(failedKept, current: "1.1.0", checking: false, now: now).hasPrefix("Version 1.2.0 is available (you have 1.1.0). Last check failed;"),
+          "failed, an earlier one found a newer version: both")
+    check(updateStatusText(found, current: "1.1.0", checking: true, now: now) == "Checking github.com for a newer version...", "checking")
+    check(updateStatusText(found, current: "1.1.0", checking: false, now: now, installing: "1.2.0").hasPrefix("Installing version 1.2.0"), "installing")
+    check(agoText(-5) == "just now" && agoText(59) == "just now" && agoText(3599) == "59 min ago" && agoText(47 * 3600) == "47 h ago" &&
+          agoText(3 * 86400) == "3 days ago", "how long ago")
+    check(updateMainLine(found, current: "1.1.0") == "Version 1.2.0 is available: Advanced settings > Updates.", "the window's line while newer")
+    check(updateMainLine(found, current: "1.2.0") == nil && updateMainLine(nil, current: "1.1.0") == nil && updateMainLine(failed, current: "1.1.0") == nil,
+          "no line otherwise")
+    let confirm = updateConfirmation(rel, current: "1.1.0", folder: "/Applications")
+    check(confirm.title == "Install version 1.2.0?" && confirm.confirm == "Install" && confirm.cancel == "Not now", "the confirmation's buttons")
+    check(confirm.body.contains("Dota2Launcher-1.2.0.zip (76 MB) from github.com") && confirm.body.contains("in /Applications") &&
+          confirm.body.contains("kept next to it"), "the confirmation says what, where and what is kept")
+    check(downloadText(version: "1.2.0", done: 30_618_803, total: 76_547_009) == "Downloading version 1.2.0: 30.6 of 76.5 MB", "the download's line")
+    check(updateInstallNotice(failure: nil, version: "1.2.0") == "Version 1.2.0 is installed; opening it..." &&
+          updateInstallNotice(failure: "stopped", version: "1.2.0") == "The update was stopped; nothing was changed." &&
+          updateInstallNotice(failure: gameStartedDuringWork, version: "1.2.0").contains("Dota 2 was started") &&
+          updateInstallNotice(failure: "x; nothing was changed", version: "1.2.0") == "The update to 1.2.0 failed: x; nothing was changed.", "the text line after it")
+    check(afterUpdateNotice(version: "1.2.0").hasPrefix("Updated to version 1.2.0."), "the new version's first line")
+    check(relaunchArguments(app: "/Applications/Dota 2 Launcher.app", extra: ["--after-update"]) == ["-n", "/Applications/Dota 2 Launcher.app", "--args", "--after-update"] &&
+          relaunchArguments(app: "/a.app", extra: []) == ["-n", "/a.app"] &&
+          relaunchArguments(app: "/a.app", extra: ["--info"], stdout: "/o.txt") == ["-n", "-W", "--stdout", "/o.txt", "/a.app", "--args", "--info"],
+          "the relaunch: a new instance, nothing that starts a game")
+}
+
+section("app update: whether the install can start") {
+    let rel = parseRelease(releaseJSON()).release!
+    func inputs(_ change: (inout UpdateInstallInputs) -> Void = { _ in }) -> UpdateInstallInputs {
+        var i = UpdateInstallInputs(current: "1.1.0", release: rel, bundlePath: "/Applications/Dota 2 Launcher.app")
+        change(&i)
+        return i
+    }
+    check(updateInstallBlock(inputs()) == nil, "newer, zip, digest, idle, writable: it starts")
+    check(updateInstallBlock(inputs { $0.current = "1.2.0" }) == .noNewer && updateInstallBlock(inputs { $0.release = nil }) == .noNewer, "nothing newer")
+    check(updateInstallBlock(inputs { $0.release?.zipURL = nil }) == .noZip, "no zip")
+    check(updateInstallBlock(inputs { $0.release?.sha256 = nil }) == .noDigest, "no digest: refused")
+    check(updateInstallBlock(inputs { $0.viaSteamOption = true }) == .launchOption && updateInstallBlock(inputs { $0.quiet = true }) == .launchOption,
+          "never in launch-option mode or with --quiet")
+    let translocated = "/private/var/folders/ab/cd/T/AppTranslocation/0F1E2D3C-AAAA-BBBB-CCCC-DDDDEEEEFFFF/d/Dota 2 Launcher.app"
+    check(isTranslocated(translocated) && !isTranslocated("/Applications/Dota 2 Launcher.app"), "App Translocation's place")
+    check(updateInstallBlock(inputs { $0.bundlePath = translocated }) == .translocated, "never from a translocated place")
+    check(updateInstallBlock(inputs { $0.readOnlyVolume = true }) == .readOnly, "never from a read-only volume")
+    check(updateInstallBlock(inputs { $0.bundlePath = "/Applications/.Dota 2 Launcher.previous.app" }) == .previousCopy, "never from the kept previous copy")
+    check(updateInstallBlock(inputs { $0.parentWritable = false }) == .notWritable("/Applications") &&
+          updateInstallBlock(inputs { $0.bundleWritable = false }) == .notWritable("/Applications/Dota 2 Launcher.app"), "the bundle and its folder must be writable")
+    check(updateInstallBlock(inputs { $0.gameRunning = true }) == .game && updateInstallBlock(inputs { $0.launched = true }) == .game, "not while Dota 2 runs or starts")
+    check(updateInstallBlock(inputs { $0.busy = true }) == .busy && updateInstallBlock(inputs { $0.stopping = true }) == .busy, "not while other work runs")
+    check(updateBlockHelp(.noNewer, page: "p") == nil && updateBlockHelp(.game, page: "p")?.title == "Quit Dota 2 first" &&
+          updateBlockHelp(.noDigest, page: "p")?.linkURL == "p" && updateBlockHelp(.notWritable("/x"), page: "p")?.intro == "/x cannot be written by this user." &&
+          updateBlockHelp(.translocated, page: "p")?.steps.count == 3, "the sheets")
+    let paths = updatePaths(bundle: "/Applications/Dota 2 Launcher.app")
+    check(paths.previous == "/Applications/.Dota 2 Launcher.previous.app" && paths.previousOld == "/Applications/.Dota 2 Launcher.previous-old.app" &&
+          paths.unpackNextToApp == "/Applications/.Dota 2 Launcher.update", "the kept previous version and the folders next to the app")
+}
+
+/// A zip's central directory and end record (no file data: the reader needs none), entries of (name, Unix mode, size).
+func zipBytes(_ entries: [(String, Int, Int)], host: UInt8 = 3, padding: Int = 30) -> Data {
+    var d = Data(repeating: 0, count: padding)
+    func u16(_ v: Int) { d.append(UInt8(v & 0xff)); d.append(UInt8((v >> 8) & 0xff)) }
+    func u32(_ v: Int) { u16(v & 0xffff); u16((v >> 16) & 0xffff) }
+    let start = d.count
+    for (name, mode, size) in entries {
+        let n = Data(name.utf8)
+        u32(0x0201_4b50); d.append(30); d.append(host); u16(20); u16(0); u16(0); u16(0); u16(0); u32(0); u32(size); u32(size)
+        u16(n.count); u16(0); u16(0); u16(0); u16(0); u32(mode << 16); u32(0); d.append(n)
+    }
+    let size = d.count - start
+    u32(0x0605_4b50); u16(0); u16(0); u16(entries.count); u16(entries.count); u32(size); u32(start); u16(0)
+    return d
+}
+
+section("app update: the zip's entries before unpacking") {
+    let top = "Dota 2 Launcher.app"
+    let good: [(String, Int, Int)] = [("Dota 2 Launcher.app/", 0o40755, 0), ("Dota 2 Launcher.app/Contents/", 0o40755, 0),
+                                      ("Dota 2 Launcher.app/Contents/Info.plist", 0o100644, 900),
+                                      ("Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher", 0o100755, 5_000_000)]
+    let entries = zipCentralDirectory(zipBytes(good))
+    check(entries?.count == 4 && entries?[0].isDirectory == true && entries?[3].bytes == 5_000_000 && entries?.contains { $0.isLink } == false,
+          "names, folders and sizes from the central directory")
+    check(entries.map { zipEntriesProblem($0, top: top) } == .some(nil), "an app's zip passes")
+    check(zipCentralDirectory(Data("PK not a zip".utf8)) == nil && zipCentralDirectory(Data()) == nil, "no end record: not a zip")
+    var cut = zipBytes(good)
+    cut.removeSubrange(40..<60)
+    check(zipCentralDirectory(cut) == nil, "a damaged directory: not a zip")
+    func problem(_ list: [(String, Int, Int)]) -> String? { zipCentralDirectory(zipBytes(list)).map { zipEntriesProblem($0, top: top) } ?? "unreadable" }
+    for hostile in ["../evil", "Dota 2 Launcher.app/../../evil", "/etc/evil", "Dota 2 Launcher.app/./x", "Dota 2 Launcher.app//x",
+                    "Dota 2 Launcher.app\\..\\x", "Other.app/Contents/x", "__MACOSX/Dota 2 Launcher.app/._x", "Dota 2 Launcher.app.evil/x"] {
+        check(problem(good + [(hostile, 0o100644, 1)]) != nil, "a hostile entry is refused: \(hostile)")
+    }
+    check(problem([("Dota 2 Launcher.app/", 0o40755, 0), ("Dota 2 Launcher.app/Contents/l", 0o120755, 4),
+                   ("Dota 2 Launcher.app/Contents/l/x", 0o100644, 1)])?.contains("symbolic link") == true, "nothing under a symbolic link")
+    check(problem([("Dota 2 Launcher.app", 0o120755, 4)]) != nil, "the app itself as a symbolic link")
+    check(problem([("Dota 2 Launcher.app/", 0o40755, 0), ("Dota 2 Launcher.app/Contents/l", 0o120755, 4)]) == nil, "a symbolic link alone is fine (codesign checks it)")
+    check(zipEntriesProblem([], top: top) == "the zip is empty", "an empty zip")
+    check(zipEntriesProblem([ZipEntry(name: "Dota 2 Launcher.app/x", bytes: 2_000_000_000), ZipEntry(name: "Dota 2 Launcher.app/y", bytes: 2_000_000_000)],
+                            top: top)?.contains("more than") == true, "too large unpacked")
+}
+
+section("app update: the unpacked app before anything is moved") {
+    let top = "Dota 2 Launcher.app"
+    let info: [String: Any] = ["CFBundleIdentifier": "io.github.vprodan.dota-2-launcher", "CFBundleShortVersionString": "1.2.0", "CFBundleExecutable": "Dota2Launcher"]
+    func problem(_ i: [String: Any]? = info, items: [String] = ["Dota 2 Launcher.app"], signature: Bool = true, release: String = "1.2.0",
+                 current: String = "1.1.0", exists: Bool = true) -> String? {
+        unpackedAppProblem(topItems: items, top: top, info: i, bundleID: "io.github.vprodan.dota-2-launcher", release: release, current: current,
+                           signatureOK: signature, executableExists: { _ in exists })
+    }
+    check(problem() == nil, "the release's app passes")
+    check(problem(items: ["Dota 2 Launcher.app", "Other.app"]) != nil && problem(items: []) != nil && problem(items: ["x.app"]) != nil, "exactly one Dota 2 Launcher.app")
+    check(problem(signature: false) == "the new app's signature does not verify", "its signature")
+    var other = info
+    other["CFBundleIdentifier"] = "com.example.other"
+    check(problem(other)?.contains("another app") == true, "another bundle identifier")
+    check(problem(release: "1.3.0")?.contains("not 1.3.0") == true, "a version other than the release's")
+    var older = info
+    older["CFBundleShortVersionString"] = "1.0.9"
+    check(problem(older, release: "1.0.9")?.contains("not newer") == true, "an older version")
+    check(problem(nil) != nil, "no Info.plist")
+    check(problem(exists: false) == "the new app's program is missing", "its program missing")
+    var traversal = info
+    traversal["CFBundleExecutable"] = "../../bin/sh"
+    check(problem(traversal) == "the new app's program is missing", "a program name with a path")
+}
+
+section("small screen: lines and a visible scroll bar only when the sections scroll") {
+    check(sectionsOverflow(content: 1000, shown: sectionsShownHeight(content: 1000, screen: 900, fixed: 400)), "a short screen: they scroll")
+    check(!sectionsOverflow(content: 600, shown: sectionsShownHeight(content: 600, screen: 1400, fixed: 400)) &&
+          !sectionsOverflow(content: 600, shown: sectionsShownHeight(content: 600, screen: nil, fixed: 400)), "room enough, or no screen known: as before")
+}
+
+section("app update: flags") {
+    check(LaunchFlags.parse(["--preview", "--preview-update", "available"])["--preview-update"] == "available", "the row's preview state")
+    check(LaunchFlags.parse(["--preview-update", "never"]).error != nil, "only with --preview")
+    let test = LaunchFlags.parse(["--data", "d", "--update-from", "r.json", "z.zip", "fail-swap"])
+    check(test.rest == ["--update-from", "r.json", "z.zip", "fail-swap"] && test["--data"] == "d", "the install test keeps its arguments")
+    check(LaunchFlags.commands.contains("--update-check") && LaunchFlags.parse(["--update-check"]).rest == ["--update-check"], "--update-check is a command")
+    check(LaunchFlags.parse(["--after-update"]).rest == ["--after-update"] && !LaunchFlags.parse(["--after-update"]).any, "--after-update reaches the window")
 }
 
 print(failures == 0 ? "all \(checks) checks passed" : "\(failures) of \(checks) checks failed")

@@ -105,6 +105,22 @@ own Play button goes through the app. Steam accepts the quoted path (checked 202
 
 </details>
 
+### Updating the app
+
+Since 1.1.0 the app updates itself: **Advanced settings > Updates** says whether a newer version exists, and
+**Install** downloads it from this project's GitHub releases, checks it and puts it in place of the running copy (the
+app's path stays the same, so a Steam launch option keeps working). It asks first, never installs by itself, and
+keeps the version before as a hidden copy next to the app (`.Dota 2 Launcher.previous.app`) until the next update.
+
+- **What is sent:** with **Check for updates automatically** on (the default) the app asks github.com once a day
+  whether a newer version exists. Nothing about you or this Mac is in the request: only the app's version and a fixed
+  language. With it off, the app contacts the network only when you press **Check now**.
+- **What the trust rests on:** the app is not notarized and has no Apple developer identity. An update is trusted
+  through the HTTPS connection to GitHub, this repository's ownership, the SHA-256 that GitHub publishes for the zip,
+  and the app's own checks of the download (size, digest, contents, signature, bundle identifier, version).
+- **Going back by hand:** quit the app, move `Dota 2 Launcher.app` to the Trash, and rename the hidden copy next to it
+  (Cmd+Shift+. shows it in Finder) to `Dota 2 Launcher.app`.
+
 ### After updates
 
 With **Build the shader caches automatically** off (the default) the app only says that work is due after an update;

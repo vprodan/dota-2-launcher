@@ -24,11 +24,15 @@
 // Without a window: --info (game and cache state), --rebuild, --repair, --derive; --prepare runs the export and
 // rules only; --update, --fingerprint, --plan, --diff and --delta-run check the incremental rebuild (Update.swift);
 // --tier-run measures the two steps of a tiered rebuild against scratch copies (Invoker.swift); --clean removes the
-// shader caches the app built (CleanCache.swift; the window's "Remove the shader caches").
+// shader caches the app built (CleanCache.swift; the window's "Remove the shader caches"); --update-check asks GitHub for a
+// newer version of the app (AppUpdate.swift: the Updates row installs it on the user's click; --update-from tests that).
 // Log and data: ~/Library/Application Support/Dota2Launcher/. Build: make
 import Cocoa
 
 var previewMode = false
+/// Opened by the app's own update (AppUpdate.swift relaunches with --after-update): no automatic start in this run, and
+/// the text line says which version is now installed.
+var afterUpdate = false
 
 /// Work a row of the window starts in place of the due work (Launcher.startJob; KosmicKrisp.swift builds its cache
 /// this way): its first text line, the work itself (on the work's thread; nil: done, else the failure) and the text line
@@ -37,6 +41,9 @@ struct RowJob {
     let title: String
     let run: (@escaping (RebuildProgress) -> Void) -> String?
     let notice: (String?, Int) -> String
+    /// On the main thread once the job has ended and the window shows its result, and after Skip and play (then always
+    /// with a failure); gets the failure (nil: done). The app update opens the new version and quits here (AppUpdate.swift).
+    var finished: ((String?) -> Void)? = nil
 }
 
 final class Launcher: NSObject, NSApplicationDelegate {
@@ -140,6 +147,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             launchGame()
             return // only reached when it stays open to show the first start's progress
         }
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) } // the window is needed: the Dock icon too
         buildMenu()
         buildWindow()
         refresh()
@@ -148,6 +156,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             WorkAlert.shared.attach()
         }
         if !viaSteamOption { startGameWatcher() } // keep an eye on whether the game is running (it may be started elsewhere)
+        if afterUpdate { log("opened by the update of the app (no automatic start this time)"); notice = afterUpdateNotice(version: appVersion); refresh() }
         if workDue { startWork() } else { autoStartIfWanted(workFailed: false) }
     }
 
@@ -213,7 +222,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
             autoStartNow(setting: defaults.bool(forKey: "autoStart"), preview: previewMode, gameRunning: running, stopping: stopping != nil,
                          launched: launched, canStart: state.gameFound || viaSteamOption, workFailed: workFailed, optionHeld: option)
         }
-        guard wanted(optionAtLaunch) else {
+        // opened by the app's own update (--after-update): the user pressed Install, not Play; no automatic start this time
+        guard wanted(optionAtLaunch || afterUpdate) else {
             if optionAtLaunch && !optionNoted && wanted(false) { // it would have started the game now: say why it did not
                 optionNoted = true
                 log("automatic start skipped: Option held at launch")
@@ -465,6 +475,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
     let top = NSView()
     var sections: SectionsPanel!
     let sectionsScroll = NSScrollView()
+    /// The lines at the scroll area's edges while the sections scroll (layoutWindow).
+    let scrollTopLine = NSBox(), scrollBottomLine = NSBox()
 
     /// The pre-flight warnings (Help.swift, preflightWarnings): one line each under the small line, with a warning
     /// symbol, in the secondary colour; none when nothing is wrong, and then the window is as it was without them. Read
@@ -487,7 +499,11 @@ final class Launcher: NSObject, NSApplicationDelegate {
             if poll { warningSampler.start(interval: 5, queue: .main) { [weak self] in self?.updateWarnings($0) } }
             else { warningSampler.stop() }
         }
-        let lines = previewWarnings ?? (gameRunning ? [] : preflightWarnings(preflightInputs(sample ?? SystemSampler.sample())))
+        let warnings = previewWarnings ?? (gameRunning ? [] : preflightWarnings(preflightInputs(sample ?? SystemSampler.sample())))
+        // after the warnings, the line of a newer version of the app (AppUpdate.swift), not a warning: its own symbol and a
+        // "What's new" link to the release page
+        let updateLine = appUpdateMainLine()
+        let lines = warnings + [updateLine?.text].compactMap { $0 }
         guard lines != warningTexts else { return }
         warningTexts = lines
         warningViews.forEach { $0.removeFromSuperview() }
@@ -495,12 +511,15 @@ final class Launcher: NSObject, NSApplicationDelegate {
         let extra = CGFloat(lines.count) * warningLineHeight
         for (view, y) in topBase { view.frame.origin.y = y + extra }
         top.frame.size.height = topBaseHeight + extra
-        let symbol = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Warning")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .regular))
+        func symbol(_ name: String, _ description: String) -> NSImage? {
+            NSImage(systemSymbolName: name, accessibilityDescription: description)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .regular))
+        }
         for (index, text) in lines.enumerated() {
+            let isUpdate = index >= warnings.count
             let y = 64 + extra - warningLineHeight * CGFloat(index + 1)
             let icon = NSImageView(frame: NSRect(x: 20, y: y + 1, width: 14, height: 14))
-            icon.image = symbol
+            icon.image = isUpdate ? symbol("arrow.down.circle", "Update") : symbol("exclamationmark.triangle", "Warning")
             icon.contentTintColor = .secondaryLabelColor
             let label = NSTextField(labelWithString: text)
             label.font = .systemFont(ofSize: 11)
@@ -509,6 +528,19 @@ final class Launcher: NSObject, NSApplicationDelegate {
             label.toolTip = text
             label.frame = NSRect(x: 38, y: y, width: top.frame.width - 58, height: 16)
             for view in [icon, label] { top.addSubview(view); warningViews.append(view) }
+            if isUpdate, let open = updateLine?.open {
+                let link = NSButton(title: "What's new", target: nil, action: nil)
+                link.isBordered = false
+                link.font = .systemFont(ofSize: 11)
+                link.contentTintColor = .linkColor
+                link.sizeToFit()
+                let textWidth = min(label.fittingSize.width, top.frame.width - 58 - link.frame.width - 8)
+                label.frame.size.width = textWidth
+                link.frame = NSRect(x: 38 + textWidth + 6, y: y - 1, width: link.frame.width, height: 18)
+                link.onAction { _ in open() }
+                top.addSubview(link)
+                warningViews.append(link)
+            }
         }
         layoutWindow()
     }
@@ -529,6 +561,20 @@ final class Launcher: NSObject, NSApplicationDelegate {
                                         fixed: Double(chrome + buttonsBand + 12 + top.frame.height))
         sections.frame.origin = .zero
         sectionsScroll.frame = NSRect(x: 0, y: buttonsBand, width: top.frame.width, height: CGFloat(shown))
+        // only when the sections do not fit: a line at the scroll area's top and bottom edge (the content is cut there) and a
+        // scroll bar that shows without scrolling (legacy style: it sits in the window's right margin, right of the rows'
+        // text column); when they fit, no lines and the overlay bar of before, which then never shows
+        let overflows = sectionsOverflow(content: Double(sections.frame.height), shown: shown)
+        let full = top.frame.width - 40
+        scrollTopLine.frame = NSRect(x: 20, y: sectionsScroll.frame.maxY, width: full, height: 1)
+        scrollBottomLine.frame = NSRect(x: 20, y: sectionsScroll.frame.minY - 1, width: full, height: 1)
+        for line in [scrollTopLine, scrollBottomLine] {
+            if line.superview == nil { line.boxType = .separator; window.contentView?.addSubview(line) }
+            line.isHidden = !overflows
+        }
+        let style: NSScroller.Style = overflows ? .legacy : .overlay
+        if sectionsScroll.scrollerStyle != style { sectionsScroll.scrollerStyle = style }
+        sectionsScroll.autohidesScrollers = !overflows
         top.frame.origin = NSPoint(x: 0, y: sectionsScroll.frame.maxY + 12)
         let old = window.frame
         var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: top.frame.width, height: top.frame.maxY))
@@ -608,6 +654,9 @@ final class Launcher: NSObject, NSApplicationDelegate {
             notice = "Notification (not posted): \(text)"
             refresh()
         }
+        // --preview-update latest|available|failed|never|installing: the Updates row and the window's line in that state, with
+        // sample values and no network (AppUpdate.swift)
+        if let which = launchFlags["--preview-update"] { AppUpdateFeature.preview(which, launcher: self) }
         // --preview-help rebuild, fullset, clean or cleanbusy: that button's sheet at once, as if its condition held (for review
         // and screenshots of the text); quit or skip: the start-over sheet with sample values
         let forced: HelpText?
@@ -627,6 +676,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
             forced = nil
             let which = launchFlags["--preview-help"]!
             DispatchQueue.main.async { TextLibsFeature.previewSheet(which, launcher: self) }
+        case "update", "updatemove": // the Updates row's confirmation and its sheet for a translocated app (AppUpdate.swift)
+            forced = nil
+            let which = launchFlags["--preview-help"]!
+            DispatchQueue.main.async { AppUpdateFeature.previewSheet(which, launcher: self) }
         case "quit", "skip":
             forced = nil
             let sample = RunningStep(step: .replay, seconds: 130)
@@ -810,12 +863,14 @@ final class Launcher: NSObject, NSApplicationDelegate {
                     self.skipped = false
                     self.stopping = nil
                     self.workFinished(after)
+                    if jobNext { job?.finished?(failure ?? "stopped") } // a row's own end (never a success here)
                     if !self.terminatePending { self.launchGame() } // Quit after Skip and play: the app ends, no game
                     return
                 }
                 guard !self.launched else { return }
                 if self.stoppedForGame && !self.terminatePending { self.stopping = nil }
                 self.workFinished(after)
+                if jobNext, let finished = job?.finished, !self.terminatePending { finished(failure); return }
                 // not after work that failed or was stopped (nothing due any more is no failure)
                 if autoStartAfter { self.autoStartIfWanted(workFailed: failure != nil && failure != nothingDue) }
                 self.notifyWorkEnd()
@@ -905,6 +960,15 @@ final class Launcher: NSObject, NSApplicationDelegate {
                 bar.isIndeterminate = true
                 bar.startAnimation(nil)
             }
+        case .measured(let text, let fraction): // a row's work with its own measure (the app update's download)
+            let f = min(max(fraction, 0), 1)
+            detail.stringValue = text
+            detail.toolTip = text
+            bar.stopAnimation(nil)
+            bar.isIndeterminate = false
+            bar.doubleValue = f
+            DockProgress.show(f)
+            progressLine.stringValue = percentText(f)
         case .replaying(let compiled, let total, let note):
             let fraction = min(Double(compiled) / Double(max(total, 1)), 1)
             detail.stringValue = replayText(compiled: compiled, total: total, note: note)
@@ -1065,19 +1129,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             return
         }
         window?.orderOut(nil)
-        // the experimental options (KosmicKrisp.swift, TextLibs.swift), when one takes effect: the app becomes game-launch,
-        // which starts the game as dota.sh does with their folders first; otherwise Steam's command as is
-        let program = gameLaunchCommand(command, viaSteamOption: viaSteamOption) ?? command
-        log("launch: \(program.joined(separator: " "))")
-        var arguments: [UnsafeMutablePointer<CChar>?] = program.map { strdup($0) }
-        arguments.append(nil)
-        // the app ignores SIGINT / SIGTERM to catch them in dispatch sources; an ignored signal stays ignored across
-        // execv, so the game gets the default handling back first
-        signal(SIGINT, SIG_DFL)
-        signal(SIGTERM, SIG_DFL)
-        execv(program[0], &arguments) // replaces this process, so Steam keeps tracking the game
-        log("could not start the game: \(String(cString: strerror(errno)))")
-        exit(1)
+        becomeGame(command)
     }
 
     /// The game's first start after a rebuild compiles every new shader once before the menu
@@ -1085,7 +1137,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
     /// library cache, then quits. Ends early when the cache stops growing while the game runs
     /// (nothing left to compile) or when the game quits; what was not compiled stays pending.
     func watchFirstStart(expected: Int, base: Int) {
-        if window == nil { buildMenu(); buildWindow() }
+        if window == nil { NSApp.setActivationPolicy(.regular); buildMenu(); buildWindow() } // (it started without a Dock icon)
         watcher?.invalidate()
         busy = true
         refresh()
@@ -1202,6 +1254,31 @@ final class Launcher: NSObject, NSApplicationDelegate {
 
 // MARK: - The game's start with the experimental options (launch-option mode)
 
+/// Launch-option mode: this process becomes the game's command (execv), so Steam keeps tracking the game. With an
+/// experimental option taking effect (KosmicKrisp.swift, TextLibs.swift) the command is game-launch, which starts the
+/// game as dota.sh does with their folders first; otherwise Steam's command as it came. Does not return.
+func becomeGame(_ command: [String]) -> Never {
+    let program = gameLaunchCommand(command, viaSteamOption: true) ?? command
+    log("launch: \(program.joined(separator: " "))")
+    var arguments: [UnsafeMutablePointer<CChar>?] = program.map { strdup($0) }
+    arguments.append(nil)
+    // the app ignores SIGINT / SIGTERM to catch them in dispatch sources; an ignored signal stays ignored across
+    // execv, so the game gets the default handling back first
+    signal(SIGINT, SIG_DFL)
+    signal(SIGTERM, SIG_DFL)
+    execv(program[0], &arguments)
+    log("could not start the game: \(String(cString: strerror(errno)))")
+    exit(1)
+}
+
+/// Whether another copy of the app runs (a process named like this one's program, not this process), found without
+/// AppKit or LaunchServices: asking those would register this process as an app (see the hand-over below).
+func otherCopyOfAppRuns() -> Bool {
+    let name = (CommandLine.arguments.first.map { ($0 as NSString).lastPathComponent }) ?? "Dota2Launcher"
+    let own = String(ProcessInfo.processInfo.processIdentifier)
+    return run("/usr/bin/pgrep", ["-x", name]).output.split(whereSeparator: \.isNewline).contains { $0.trimmingCharacters(in: .whitespaces) != own }
+}
+
 /// The program and arguments the app becomes instead of Steam's %command% when KosmicKrisp, the text libraries or both
 /// take effect: game-launch with the game folder, the shim's run folder or "-", the text libraries' folder or "-", and
 /// the game's arguments. nil: neither takes effect, and the app starts Steam's command unchanged. Each option logs why it
@@ -1230,7 +1307,7 @@ func stopWorkWhenGameAppears() {
     }
 }
 
-let usage = "usage: Dota2Launcher [--quiet] [game command...]   (the window)\n" +
+let usage = "usage: Dota2Launcher [--quiet] [game command...]   (the window; --after-update: opened by the app's update)\n" +
     "       Dota2Launcher --preview   (the window with no side effect: nothing starts; for review)\n" +
     "       Dota2Launcher --info | --rebuild   (no window; the rebuild derives the pipelines from the game files and\n" +
     "       installs the first tier: about 12 min, about half an hour at shader quality 1; the full set is the window's\n" +
@@ -1256,6 +1333,10 @@ let usage = "usage: Dota2Launcher [--quiet] [game command...]   (the window)\n" 
     "       Dota2Launcher --textlibs [prepare [<file>]]   (the experimental text libraries: the setting, Dota 2's files\n" +
     "       against known.txt, the bundled paths; with prepare: Prepare fonts, as its button does, into <file> for tests;\n" +
     "       TextLibs.swift, FontsDerive.swift)\n" +
+    "       Dota2Launcher --update-check   (asks github.com for the latest release: this version, the latest, and whether\n" +
+    "       the window could install it; exit 0 also offline; installs nothing; AppUpdate.swift)\n" +
+    "       Dota2Launcher --data <dir> --update-from <release.json> <zip> [fail-swap]   (tests only: the window's install\n" +
+    "       from a local zip and a release record, then the new version's --info; never in /Applications)\n" +
     "       Folders, for tests (before or after a command): --data <dir> --game-dir <dir> --steam-dir <dir>\n" +
     "       --metal-cache <dir>; removing the shader caches needs all four or none\n" +
     "       With --preview: --preview-open 0|1, --preview-work <fraction>[,<step>], --preview-idle <step>[,<passes>],\n" +
@@ -1264,7 +1345,8 @@ let usage = "usage: Dota2Launcher [--quiet] [game command...]   (the window)\n" 
     "       --preview-textlibs off|on|prepared|steam|changed|nogame (the text libraries' row in that state),\n" +
     "       --preview-launchoption set|othercopy|notset|othercommand|unknown (what Steam's launch option holds),\n" +
     "       --preview-screen-height <points> (the screen's usable height: the sections scroll when they do not fit),\n" +
-    "       --preview-warn lowpower,memory,thermal,refresh (sample pre-flight warnings)"
+    "       --preview-warn lowpower,memory,thermal,refresh (sample pre-flight warnings),\n" +
+    "       --preview-update latest|available|failed|never|installing (the Updates row and the window's line, sample values)"
 
 /// The text of the replay's progress, for the window and the command line: short enough for the window's line with the
 /// rest's eight-digit counts at level 1 (the line is cut in the middle, which would hide the pass number).
@@ -1330,7 +1412,7 @@ func commandLine(_ action: String) -> Never {
             case .preparing(let text): print(text)
             case .replaying(let compiled, let total, let note):
                 if last < 0 || (compiled == 0 && last > 0) || compiled - last >= 100_000 { print(replayText(compiled: compiled, total: total, note: note)); last = compiled }
-            case .step: break // the window's overall bar only
+            case .step, .measured: break // the window's overall bar only
             }
         }
         if failure == nothingDue { print("nothing due"); exit(0) }
@@ -1352,7 +1434,7 @@ func commandLine(_ action: String) -> Never {
             case .replaying(let compiled, let total, let note):
                 let percent = compiled * 100 / max(total, 1)
                 if percent / 10 != last / 10 { print(replayText(compiled: compiled, total: total, note: note)); last = percent }
-            case .step: break
+            case .step, .measured: break
             }
         }
         print(kosmicKrispNotice(failure: failure, seconds: Int(Date().timeIntervalSince(started)), bytes: folderBytes(kosmicKrispMesaDir(kosmicKrispStored()?["driver"] ?? "-"))))
@@ -1531,7 +1613,7 @@ func incrementalCommand(_ action: String) -> Never {
             case .preparing(let text): print(text)
             case .replaying(let compiled, let total, let note):
                 if last < 0 || (compiled == 0 && last > 0) || compiled - last >= 20_000 { print(replayText(compiled: compiled, total: total, note: note)); last = compiled }
-            case .step: break // the window's overall bar only
+            case .step, .measured: break // the window's overall bar only
             }
         }, quarantine: { hashes, pairs in print("quarantine: \(pairs.count) shader pairs, \(hashes.count) pipelines: \(pairs)") })
         try? fm.removeItem(at: work)
@@ -1563,7 +1645,7 @@ func incrementalCommand(_ action: String) -> Never {
             case .preparing(let text): print(text)
             case .replaying(let compiled, let total, let note):
                 if last < 0 || (compiled == 0 && last > 0) || compiled - last >= 100_000 { print(replayText(compiled: compiled, total: total, note: note)); last = compiled }
-            case .step: break // the window's overall bar only
+            case .step, .measured: break // the window's overall bar only
             }
         }
         let replayer = URL(fileURLWithPath: replayerPath), database = dir.appendingPathComponent("invoker.foz")
@@ -1610,12 +1692,15 @@ while let first = arguments.first, first.hasPrefix("--") {
     arguments.removeFirst()
     switch first {
     case "--quiet": quiet = true
+    case "--after-update": afterUpdate = true // keep accepting it: every older version relaunches its update with it
     case "--preview": // the window with no side effect (Launcher.startPreview); no window restoration either
         previewMode = true
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
     case "--info", "--rebuild", "--prepare", "--derive", "--repair", "--clean", "--update", "--fingerprint", "--plan", "--diff", "--delta-run", "--tier-run",
          "--kosmickrisp", "--textlibs":
         commandLine(first)
+    case "--update-check", "--update-from": // the app's own update (AppUpdate.swift): the check; the install test, with --data only
+        appUpdateCommand(first, arguments)
     case "--system", "--system-json": // read-only Mac facts and one sample, optionally of a process (SystemInfo.swift)
         let facts = readSystemFacts()
         let sample = SystemSampler.sample(pid: arguments.first.flatMap { Int32($0) })
@@ -1624,8 +1709,29 @@ while let first = arguments.first, first.hasPrefix("--") {
     default: FileHandle.standardError.write("unknown option \(first)\n\(usage)\n".data(using: .utf8)!); exit(2)
     }
 }
+// The hand-over before the interface exists. Steam started this copy as the game's launch option: the user pressed
+// Play already (in Steam, or in an open window of the app, which asked Steam). With nothing due, or with that other
+// copy open, this process becomes the game at once. It must do so before AppKit is touched: a process that has
+// registered as an app keeps that registration across execv, and the game then sits in the Dock under this app's
+// name and icon next to the open copy (seen 2026-12-02). Only Steam's own Play with work due and no copy open goes on
+// to the window below, to run or skip that work.
+if !arguments.isEmpty && !previewMode {
+    let state = readState()
+    let due = DueWorkInputs(putBack: state.levelPlan.isPutBack, restoreBlob: state.restoreBlob, rebuild: state.rebuildReason != nil,
+                            updateDue: state.updateDue != nil, unavailable: state.unavailable != nil, heldBack: state.heldBack != nil)
+    let workDue = dueWorkStartsNow(due, autoBuild: UserDefaults.standard.bool(forKey: autoBuildKey), requested: false)
+    let otherCopyOpen = otherCopyOfAppRuns()
+    if launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: otherCopyOpen, workDue: workDue) {
+        log("---- launcher \(appVersion) start, \(arguments.count) command arguments")
+        log("started by Steam's launch option (\(otherCopyOpen ? "the app is open" : "nothing is due")): becoming the game at once, no window")
+        becomeGame(arguments)
+    }
+}
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+// Started by Steam as the game's launch option, or with --quiet, the app may hand over to the game without ever showing
+// a window: it starts without a Dock icon (an icon made here would stay in the Dock for the whole game, because the
+// process becomes the game's launcher), and gets one only when its window is needed (applicationDidFinishLaunching).
+app.setActivationPolicy(arguments.isEmpty && !quiet ? .regular : .accessory)
 let launcher = Launcher(command: arguments, quiet: quiet)
 app.delegate = launcher
 app.run()

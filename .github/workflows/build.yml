@@ -1,5 +1,7 @@
 # Builds "Dota 2 Launcher.app" and zips it.
-#   - every push and pull request: build, check, upload the zip as a workflow artifact
+#   - a pull request, or a run started by hand (Actions > build > Run workflow): build, check, upload the zip as a
+#     workflow artifact. A push to main alone starts nothing (owner, 2026-12-02: a tag follows every push, and both
+#     would build the same commit).
 #   - a tag "v<version>": also publish a GitHub release for that tag with the zip (its own job, the only one that may
 #     write)
 # The zip carries both experimental options (KosmicKrisp, the text libraries): their sources are fetched at pinned
@@ -10,7 +12,6 @@ name: build
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -65,6 +66,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
+      # the ValveResourceFormat CLI's release zip (checked by SHA-256 in the Makefile), kept between runs
+      - uses: actions/cache@v4
+        with:
+          path: vendor/vrf
+          key: vrf-${{ hashFiles('Makefile') }}
       - name: Shader lister
         run: make vcsexport DOTNET="$DOTNET_ROOT"
 
@@ -81,6 +87,12 @@ jobs:
       # build.sh gives the build its list of checked game files only when the bytes it made are a set that passed the
       # gate before (src/textlibs/verified.txt). The built folder is kept as an artifact so a new set (another compiler)
       # can be put through the gate on a Mac with the game: src/textlibs/verify.sh <install> <that folder>.
+      # their source downloads (five release tarballs and a patch, checked by SHA-256 in build.sh) are kept between runs,
+      # so a download server that is down does not fail the build (a release build once failed on a 504)
+      - uses: actions/cache@v4
+        with:
+          path: vendor/textlibs/dl
+          key: textlibs-dl-${{ hashFiles('src/textlibs/build.sh') }}
       - name: Text libraries (experimental option)
         run: |
           src/textlibs/build.sh

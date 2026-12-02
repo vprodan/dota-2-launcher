@@ -3,7 +3,7 @@
 import CryptoKit
 import Foundation
 
-let appVersion = "1.0.1"
+let appVersion = "1.1.0"
 let appName = "Dota 2 Launcher"
 let projectPage = "https://github.com/vprodan/dota-2-launcher"
 
@@ -517,6 +517,8 @@ enum RebuildProgress {
     /// overall bar, percent and Dock bar, and the note of what a resumed rebuild goes on from: RebuildTracker,
     /// Incremental.swift)
     case step(RebuildStepStart)
+    /// a step with its own text and measure, 0...1, outside the shader work's plan (the app update's download, AppUpdate.swift)
+    case measured(String, Double)
 }
 
 /// Puts back the caches kept for the shader quality video.txt names (putBackLevel, Update.swift), or the kept blob

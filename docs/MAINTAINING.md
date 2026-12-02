@@ -45,7 +45,12 @@ due it rebuilds from scratch). The two put-backs (the kept cache file, the cache
 level; seconds) always run. The decision is `dueWorkStartsNow` in `Help.swift`, tested. With the setting off and work
 due, the automatic start still starts the game (the work was not run, so it did not fail), `--quiet` asks Steam to
 start the game with the caches as they are and quits, and the launch option starts the command Steam passed as before
-(its window waits for Play or the automatic start). Then it starts the
+(since 1.1.0 at once and without a window when nothing is due or another copy of the app is open, which is the copy
+that asked Steam: `launchOptionStartsAtOnce`; the hand-over happens in `main.swift` before `NSApplication` exists (`becomeGame`; another copy is found with `pgrep`,
+not AppKit), because a process that has registered as an app keeps that registration across `execv` and would sit in
+the Dock under the launcher's name for the whole game; a copy that does need its window, and one started with
+`--quiet`, starts without a Dock icon (activation policy accessory) until the window is built; with work due and no copy open its window is shown and waits for Play or
+the automatic start). Then it starts the
 game: opened on its own it asks Steam (`open steam://rungameid/570`) and stays open (since 2026-11-27; before, it
 quit at once, or after watching the game's first start); while the game runs Play is off, and when the game quits the
 app runs its check again (`startWork(autoStartAfter: false)`: due work as at the app's start, never a second automatic
@@ -563,6 +568,47 @@ the first use of a font is most of the text hitches (FINDINGS 2026-12-01, three 
 - The window on a small screen (since 1.0.1): `layoutWindow` caps the window to its screen's usable height and the
   sections scroll (`sectionsShownHeight` in `Help.swift`); `--preview --preview-open 1 --preview-screen-height 900`
   shows it at a 14-inch display's height.
+
+## The build workflow's triggers
+
+Since 1.1.0 (owner, 2026-12-02) `.github/workflows/build.yml` runs on a `v*` tag, on a pull request and when started
+by hand (Actions > build > Run workflow), not on a push to `main`: a tag follows every push here, and both built the
+same commit. GitHub shares a cache between refs only when the default branch saved it, so the caches a tag run saves
+(Mesa's build, the text libraries' downloads) serve a re-run of that tag but not the next tag; a run started by hand
+on `main` before tagging saves them for every later tag. `src/textlibs/build.sh` tries each download for a few
+minutes and FreeType from a second address, since the projects' servers are sometimes down.
+
+## The app's own updates (since 1.1.0)
+
+`AppUpdate.swift` (the check, the install, the "Updates" row of Advanced settings); decisions and texts in `Help.swift`.
+
+- The check: `GET https://api.github.com/repos/vprodan/dota-2-launcher/releases/latest`, at most once a day with
+  "Check for updates automatically" on (key `updateCheck`, on by default; a failed check is tried again after an
+  hour), or on **Check now**. The request carries the User-Agent `Dota2Launcher/<version>` and `Accept-Language: en`
+  and nothing else of the user's. Never in launch-option mode, with `--quiet` or in the preview. The answer is kept in
+  the data folder (`update/latest.json`).
+- The install, only on the user's click and a confirmation, and not while Dota 2 or other work runs: the zip named
+  `Dota2Launcher-<version>.zip` from exactly `https://github.com/vprodan/dota-2-launcher/releases/download/<tag>/`
+  (redirects only to GitHub's own hosts), its size and SHA-256 against the API's `digest` (no digest: refused), the
+  zip's entries (nothing outside the app's folder, no `..`, nothing under a symbolic link), then unpacked with `ditto`
+  and checked again: one `Dota 2 Launcher.app`, `codesign --verify --deep --strict`, the same bundle identifier, the
+  release's version and newer than the running one. The swap is two renames in the app's own folder; a failure puts
+  the old app back. The version before is kept as `.Dota 2 Launcher.previous.app` until the next update. The new
+  version is opened with `--after-update`, which skips the automatic start once: every later version must keep
+  accepting that flag.
+- What a release must keep true for older versions to update to it: the tag `v<version>`, the asset name
+  `Dota2Launcher-<version>.zip` with "Dota 2 Launcher.app" at its top, the same bundle identifier, and
+  `CFBundleShortVersionString` equal to the version (the workflow does all of it).
+- The trust: the app is not notarized, so it rests on HTTPS to GitHub, the repository's ownership, the API's digest
+  and the checks above. Files the app downloads itself are not quarantined; the app adds or removes no quarantine
+  attribute.
+- Checks without the network: `--preview-update latest|available|failed|never|installing`, `--preview-help
+  update|updatemove`; `--update-check` prints the state; `--update-from <release.json> <zip>` (test only, needs
+  `--data`, refuses a bundle in /Applications) runs the install against local files.
+- Not run yet: the window's install against a real newer release on GitHub (the first one will be the release after
+  1.1.0); macOS's App Management protection refusing the swap in /Applications (the error names the setting).
+- The window on a small screen: when the sections do not fit, the scroll area gets a line at its top and bottom edge
+  and an always-visible scroll bar (`sectionsOverflow` in `Help.swift`).
 
 ## Running experiments
 

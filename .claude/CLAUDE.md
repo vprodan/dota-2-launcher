@@ -275,6 +275,12 @@ The product is ONE app; there are no production scripts.
   stand-in, x86_64; reads `kosmickrisp.conf` next to itself), `../launch/game-launch.c` (starts the game as `dota.sh` does, the
   shim first), `build-driver.sh` (`make kosmickrisp`: Mesa `674c54fd` + `patches/kosmickrisp/` (17 ported from steamac,
   three of ours), the Khronos loader, zstd and SPIRV-Tools for x86_64 into the git-ignored `vendor/kosmickrisp/`)
+- `src/launcher/AppUpdate.swift` (since 1.1.0, owner 2026-12-02): the app's own update from GitHub releases: the daily
+  check (key `updateCheck`, on by default; nothing about the user is sent), the "Updates" row, the install on a click
+  (zip checked by size, the API's SHA-256, entries, signature, bundle identifier, version; swapped in place, the
+  version before kept as `.Dota 2 Launcher.previous.app`; relaunch with `--after-update`, which every later version
+  must accept); `--update-check`, `--preview-update <state>`, test-only `--update-from` with `--data`. The first
+  network access the app makes by itself; MAINTAINING "The app's own updates".
 - Steam's launch option is read (never written) for the two experimental rows: `SteamLaunchOption` in `Core.swift`,
   `steamLaunchOptions` / `launchOptionState` in `Help.swift`, `--preview-launchoption <state>`; the account id and
   another command's text are never shown or logged.
@@ -307,7 +313,8 @@ The product is ONE app; there are no production scripts.
   release on a `v*` tag (zip + Pango's source; no checksum file). The text libraries' gate cannot run there:
   `src/textlibs/verified.txt` lists the library byte sets that passed it, `src/textlibs/known.txt` the game files;
   a tagged build whose bytes are not listed fails (MAINTAINING "Text libraries (experimental)"). Runner label
-  `macos-latest` (the pinned `macos-26` got no runner). 1.0.0 is one commit; from 1.0.1 (2026-12-02) releases are
+  `macos-latest` (the pinned `macos-26` got no runner). It runs on a `v*` tag, a pull request or by hand, not on a push to
+  `main` (owner, 2026-12-02). 1.0.0 is one commit; from 1.0.1 (2026-12-02) releases are
   ordinary commits on top with a new version and tag: no more amending or force-pushing `main`.
 - `experiments/` - bench.sh + frames-summary.py (the measurement harness), workloads.sh,
   mvk-hitches.py, herodemo.lua, fozjoin, ab-compare.py / bench-json.py, misslog/, invoker/; see its README
@@ -337,7 +344,8 @@ App data: `~/Library/Application Support/Dota2Launcher/` (invoker/ export; cache
 installed.blob, installed-set.txt + installed-modules.txt, tier-state.txt (stage=tier|full, tier table digest, rest=wanted), quality<n>/ (the same files kept for the other shader quality level, with metal/: Apple's Metal cache folder, and tier-state.txt for a kept first tier), quality-metal/ (that folder copied before a rebuild for another level), failures.txt, quarantine.txt, updates.tsv, staleness.txt,
 rebuild.lock, check/, original/, previous/, resume/, first-start.txt, kosmickrisp/ (the experimental option: stamp.txt, mesa-<driver>/,
 work/ while it builds, run/ with the shim's copy and kosmickrisp.conf, shim.log), textlibs/fonts-seen.txt (written by the
-rebuilt Pango in the game: the font pre-warm's list), and during a flip the short-lived quality-metal.partial/,
+rebuilt Pango in the game: the font pre-warm's list), update/ (latest.json: the last update check; the download while an
+update installs), and during a flip the short-lived quality-metal.partial/,
 quality-metal-earlier/, quality-metal-left/, quality-putback/; samelength-*/ helper copies (under /private/tmp/dota-2-launcher-<uid>/
 when the data path is too long); launcher.log). Test without the game: `Dota2Launcher --info|--rebuild|--repair|--clean|--prepare|--derive <dir>|--system|--fingerprint|--plan|--update|--diff|--delta-run|--tier-run|--kosmickrisp [build]`; `--clean` only against
 throw-away folders (`--data`, `--game-dir`, `--steam-dir` and `--metal-cache` all given; the app refuses a part of them); the window

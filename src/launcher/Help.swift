@@ -13,6 +13,8 @@ struct HelpText: Equatable {
     let steps: [String]
     var linkTitle: String? = nil
     var linkURL: String? = nil
+    /// A line the sheet shows by itself with a Copy button next to it (the launch option's text), for pasting elsewhere.
+    var copyText: String? = nil
 
     /// The sheet's text: the first line, then the steps, numbered when there are several.
     var body: String {
@@ -357,6 +359,15 @@ func autoStartNow(setting: Bool, preview: Bool, gameRunning: Bool, stopping: Boo
 
 /// The line when Option held at the app's opening kept the automatic start from starting the game: after the work's
 /// result when there is one (the text line is cut at its end; its tooltip has all of it).
+/// Whether a copy of the app that Steam started as the game's launch option starts the game at once, without a window.
+/// The user has already pressed Play (in Steam, or in an open window of the app, which asked Steam), so a window that
+/// waits for another Play is only in the way. It starts at once when nothing is due, and also when another copy of the
+/// app is open (that copy did the checks and chose to start). Only Steam's own Play with work due and no copy open
+/// shows the window, so the work can be run or skipped there.
+func launchOptionStartsAtOnce(viaSteamOption: Bool, otherCopyOpen: Bool, workDue: Bool) -> Bool {
+    viaSteamOption && (otherCopyOpen || !workDue)
+}
+
 func autoStartSkippedNotice(after previous: String?) -> String {
     let line = "Automatic start skipped this time (Option held); press Play to start Dota 2."
     return previous.map { "\($0) \(line)" } ?? line
@@ -937,8 +948,13 @@ func launchOptionGuide(_ option: LaunchOptionFeature, executable: String, state:
                     steps: ["In Steam, right-click Dota 2 and choose Properties, then General.",
                             "Under Launch Options, enter (with the quotes): \"\(executable)\" %command%",
                             "Start Dota 2 as usual (Steam's Play, or Play in this window). \(start)",
-                            "\(back) The launch option can stay, or clear the field."])
+                            "\(back) The launch option can stay, or clear the field."],
+                    copyText: launchOptionText(executable: executable))
 }
+
+/// What goes into Steam's Launch Options field: this app's program in quotes (its path has spaces), then Steam's
+/// placeholder for the game's own command.
+func launchOptionText(executable: String) -> String { "\"\(executable)\" %command%" }
 
 // MARK: - The text libraries (experimental; TextLibs.swift)
 
@@ -1173,4 +1189,427 @@ func prepareFontsNotice(failure: String?, seconds: Int, learned: Int, derived: I
 func sectionsShownHeight(content: Double, screen: Double?, fixed: Double) -> Double {
     guard let screen = screen else { return content }
     return min(content, max(120, screen - fixed))
+}
+
+/// Whether the sections scroll (the shown height is less than theirs): then the scroll area gets a line at its top and
+/// bottom edge and a scroll bar that shows without scrolling; otherwise the window is as before (no lines, no bar).
+func sectionsOverflow(content: Double, shown: Double) -> Bool { shown < content - 0.5 }
+
+// MARK: - The app's own updates (AppUpdate.swift: the check, the download, the install)
+
+/// The repository the app updates from: its releases' API, pages and downloads.
+let updateRepository = "vprodan/dota-2-launcher"
+/// "Check for updates automatically" (Advanced settings > Updates; UserDefaults). On by default: the check only reads a
+/// public page of github.com and sends nothing about the user or the Mac. Off: nothing contacts the network unless
+/// Check now is pressed.
+let updateCheckKey = "updateCheck"
+let updateCheckDefault = true
+let updateCheckTip = "Asks github.com once a day whether a newer version exists. Nothing about you or this Mac is sent."
+/// A successful check is repeated after a day, a failed one after an hour.
+let updateCheckInterval: TimeInterval = 24 * 3600
+let updateRetryInterval: TimeInterval = 3600
+/// The largest zip the app downloads (a release is about 80 MB) and the most its entries may unpack to.
+let updateMaxZipBytes = 1_000_000_000
+let updateMaxUnpackedBytes = 3_000_000_000
+/// The one app a release zip holds, at its top.
+let updateAppFolder = "Dota 2 Launcher.app"
+
+/// A version as numbers: "1.0.10" -> [1, 0, 10]. One leading "v" is allowed (a tag); two to four parts of digits only,
+/// each at most six long. Anything else (letters, "1.2.0-beta", "", "1..2") is nil and never newer.
+func parseAppVersion(_ text: String) -> [Int]? {
+    var t = Substring(text)
+    if t.first == "v" || t.first == "V" { t = t.dropFirst() }
+    let parts = t.split(separator: ".", omittingEmptySubsequences: false)
+    guard (2...4).contains(parts.count) else { return nil }
+    var numbers: [Int] = []
+    for p in parts {
+        guard !p.isEmpty, p.count <= 6, p.allSatisfy({ ("0"..."9").contains($0) }), let n = Int(p) else { return nil }
+        numbers.append(n)
+    }
+    return numbers
+}
+
+/// Whether `candidate` is a newer version than `current` ("1.0.10" > "1.0.9", "1.1" == "1.1.0"); false when either
+/// cannot be read.
+func isNewerVersion(_ candidate: String, than current: String) -> Bool {
+    guard let a = parseAppVersion(candidate), let b = parseAppVersion(current) else { return false }
+    for i in 0..<max(a.count, b.count) {
+        let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+        if x != y { return x > y }
+    }
+    return false
+}
+
+/// The latest release, as the check keeps it (update/latest.json). Only values that passed the checks of parseRelease.
+struct ReleaseInfo: Codable, Equatable {
+    var version: String         // "1.2.0": the tag without its "v"
+    var tag: String             // "v1.2.0"
+    var page: String            // the release's page on github.com ("What's new")
+    var zipName: String? = nil  // Dota2Launcher-<version>.zip; nil: the release has no such asset
+    var zipURL: String? = nil   // its download, on github.com under the repository's releases
+    var zipBytes: Int? = nil
+    var sha256: String? = nil   // 64 lowercase hex digits from the API's "digest"; nil: none given (the install refuses)
+}
+
+/// The release's page, or the repository's releases when the answer's is not on github.com under the repository.
+func releasePageURL(_ text: String?, repository: String) -> String {
+    let fallback = "https://github.com/\(repository)/releases"
+    guard let text = text, let c = URLComponents(string: text), c.scheme == "https", c.host == "github.com", c.port == nil,
+          c.user == nil, c.password == nil, c.percentEncodedPath == c.path,
+          c.path.hasPrefix("/\(repository)/releases/") || c.path == "/\(repository)/releases" else { return fallback }
+    return text
+}
+
+/// Whether `text` is the download of asset `name` of release `tag` of the repository: https on github.com, exactly
+/// /<repository>/releases/download/<tag>/<name>, nothing encoded, no user, port, query or fragment. (github.com answers it
+/// with a redirect to its asset storage; updateRedirectAllowed decides which hosts those may be.)
+func isReleaseDownloadURL(_ text: String, repository: String, tag: String, name: String) -> Bool {
+    guard let c = URLComponents(string: text), c.scheme == "https", c.host == "github.com", c.port == nil, c.user == nil,
+          c.password == nil, c.query == nil, c.fragment == nil, c.percentEncodedPath == c.path else { return false }
+    return c.path == "/\(repository)/releases/download/\(tag)/\(name)"
+}
+
+/// The hosts a request may be redirected to: the API only to itself; a download from github.com to its asset storage
+/// (release-assets.githubusercontent.com since 2025, objects.githubusercontent.com before). https only, no user.
+func updateRedirectAllowed(_ url: URL?, api: Bool) -> Bool {
+    guard let url = url, url.scheme == "https", url.user == nil, url.password == nil, let host = url.host?.lowercased() else { return false }
+    let hosts = api ? ["api.github.com"] : ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+    return hosts.contains(host) && (url.port == nil || url.port == 443)
+}
+
+/// "sha256:<64 hex>" (the API's "digest" of an asset) -> the hex in lowercase; anything else nil.
+func parseSHA256Digest(_ text: String?) -> String? {
+    guard let text = text, text.hasPrefix("sha256:") else { return nil }
+    let hex = text.dropFirst(7).lowercased()
+    guard hex.count == 64, hex.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else { return nil }
+    return hex
+}
+
+/// The answer of GET /repos/<repository>/releases/latest: the version (from tag_name), the page, and the zip asset
+/// named exactly Dota2Launcher-<version>.zip with its download, size and digest. An asset whose URL is not the
+/// repository's download of that name or whose size is out of range counts as missing (the release then has no zip);
+/// an unreadable answer or a tag that is not a version gives a problem instead.
+func parseRelease(_ data: Data, repository: String = updateRepository) -> (release: ReleaseInfo?, problem: String?) {
+    guard let object = try? JSONSerialization.jsonObject(with: data), let top = object as? [String: Any] else {
+        return (nil, "the answer could not be read")
+    }
+    guard let tag = top["tag_name"] as? String else { return (nil, "the answer names no release") }
+    let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+    guard parseAppVersion(version) != nil, parseAppVersion(tag) != nil, tag.count <= 32 else {
+        return (nil, "the latest release's tag is not a version (\(String(tag.prefix(32))))")
+    }
+    var release = ReleaseInfo(version: version, tag: tag, page: releasePageURL(top["html_url"] as? String, repository: repository))
+    let name = "Dota2Launcher-\(version).zip"
+    let assets = (top["assets"] as? [[String: Any]]) ?? []
+    if let asset = assets.first(where: { ($0["name"] as? String) == name }),
+       let url = asset["browser_download_url"] as? String, isReleaseDownloadURL(url, repository: repository, tag: tag, name: name),
+       let size = asset["size"] as? Int, (1...updateMaxZipBytes).contains(size) {
+        release.zipName = name
+        release.zipURL = url
+        release.zipBytes = size
+        release.sha256 = parseSHA256Digest(asset["digest"] as? String)
+    }
+    return (release, nil)
+}
+
+/// What the check keeps in update/latest.json, so the window shows it at once next time.
+struct AppUpdateRecord: Codable, Equatable {
+    var checked: Date               // the last check, successful or not
+    var failure: String? = nil      // why the last check failed; nil: it succeeded
+    var release: ReleaseInfo? = nil // what the last successful check found (kept through a failed one)
+    var releaseChecked: Date? = nil // when that was
+}
+
+func updateRecordData(_ r: AppUpdateRecord) -> Data {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    return (try? encoder.encode(r)) ?? Data()
+}
+
+/// The kept record, or nil when there is none or it cannot be read. Its release is checked again as parseRelease
+/// checks an answer (the file is the user's to change): a zip that fails is dropped, a release whose version fails too.
+func updateRecordParse(_ data: Data?, repository: String = updateRepository) -> AppUpdateRecord? {
+    guard let data = data else { return nil }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    guard var r = try? decoder.decode(AppUpdateRecord.self, from: data) else { return nil }
+    if var rel = r.release {
+        if parseAppVersion(rel.version) == nil || (rel.tag != rel.version && rel.tag != "v" + rel.version && rel.tag != "V" + rel.version) {
+            r.release = nil
+        } else {
+            rel.page = releasePageURL(rel.page, repository: repository)
+            let name = "Dota2Launcher-\(rel.version).zip"
+            let zipOK = rel.zipName == name && rel.zipURL.map { isReleaseDownloadURL($0, repository: repository, tag: rel.tag, name: name) } == true
+                && rel.zipBytes.map { (1...updateMaxZipBytes).contains($0) } == true
+            if !zipOK { rel.zipName = nil; rel.zipURL = nil; rel.zipBytes = nil; rel.sha256 = nil }
+            if let d = rel.sha256, parseSHA256Digest("sha256:" + d) != d { rel.sha256 = nil }
+            r.release = rel
+        }
+    }
+    return r
+}
+
+/// The record after a check at `now`: a release found replaces the kept one; a failure keeps it and says why.
+func updateRecordAfterCheck(_ previous: AppUpdateRecord?, found: ReleaseInfo?, failure: String?, now: Date) -> AppUpdateRecord {
+    if let found = found, failure == nil { return AppUpdateRecord(checked: now, failure: nil, release: found, releaseChecked: now) }
+    return AppUpdateRecord(checked: now, failure: failure ?? "no release found", release: previous?.release, releaseChecked: previous?.releaseChecked)
+}
+
+/// Whether the window checks by itself now: with the setting on, not in launch-option mode (Steam is starting the
+/// game), not with --quiet, not in the preview; then when it never checked, after a day since the last check, or an hour
+/// after a failed one (a clock set back counts as due).
+func updateCheckDue(setting: Bool, viaSteamOption: Bool, quiet: Bool, preview: Bool, record: AppUpdateRecord?, now: Date) -> Bool {
+    guard setting, !viaSteamOption, !quiet, !preview else { return false }
+    guard let r = record else { return true }
+    let elapsed = now.timeIntervalSince(r.checked)
+    return elapsed < 0 || elapsed >= (r.failure == nil ? updateCheckInterval : updateRetryInterval)
+}
+
+/// "just now", "12 min ago", "5 h ago", "3 days ago".
+func agoText(_ seconds: TimeInterval) -> String {
+    let s = Int(max(seconds, 0))
+    if s < 60 { return "just now" }
+    if s < 3600 { return "\(s / 60) min ago" }
+    if s < 2 * 86400 { return "\(s / 3600) h ago" }
+    return "\(s / 86400) days ago"
+}
+
+/// The release the window offers: the kept one when it is newer than the running version.
+func newerRelease(_ r: AppUpdateRecord?, current: String) -> ReleaseInfo? {
+    guard let rel = r?.release, isNewerVersion(rel.version, than: current) else { return nil }
+    return rel
+}
+
+/// The Updates row's status line (at most two lines in the window).
+func updateStatusText(_ r: AppUpdateRecord?, current: String, checking: Bool, now: Date, installing: String? = nil) -> String {
+    if let version = installing { return "Installing version \(version); the bar above shows how far it is." }
+    if checking { return "Checking github.com for a newer version..." }
+    guard let r = r else { return "Not checked yet." }
+    var parts: [String] = []
+    if let rel = r.release {
+        if isNewerVersion(rel.version, than: current) { parts.append("Version \(rel.version) is available (you have \(current)).") }
+        else if isNewerVersion(current, than: rel.version) { parts.append("Version \(current) is newer than the latest release (\(rel.version)).") }
+        else { parts.append("Version \(current) is the latest.") }
+    }
+    if let failure = r.failure {
+        parts.append("Last check failed; could not check github.com (\(failure)), \(agoText(now.timeIntervalSince(r.checked))).")
+    } else {
+        parts.append("Checked \(agoText(now.timeIntervalSince(r.checked))).")
+    }
+    return parts.joined(separator: " ")
+}
+
+/// The one line in the main part of the window while a newer version is known (nil: none).
+func updateMainLine(_ r: AppUpdateRecord?, current: String) -> String? {
+    newerRelease(r, current: current).map { "Version \($0.version) is available: Advanced settings > Updates." }
+}
+
+/// What the install needs to know before it starts (AppUpdate.swift reads the bundle's place; main.swift the window).
+struct UpdateInstallInputs: Equatable {
+    var current: String
+    var release: ReleaseInfo?
+    var busy = false, stopping = false, gameRunning = false, launched = false
+    var viaSteamOption = false, quiet = false
+    var bundlePath: String
+    var bundleWritable = true, parentWritable = true, readOnlyVolume = false
+}
+
+enum UpdateBlock: Equatable {
+    case noNewer, noZip, noDigest, launchOption, translocated, readOnly, previousCopy, notWritable(String), game, busy
+}
+
+/// Whether the app runs from the random read-only place Gatekeeper gives a downloaded app that was opened where it was
+/// unpacked (App Translocation: /private/var/folders/.../AppTranslocation/<id>/d/<app>).
+func isTranslocated(_ bundlePath: String) -> Bool { bundlePath.contains("/AppTranslocation/") }
+
+/// The places next to the running bundle: the kept previous version (".<name>.previous.app", hidden), where an older kept
+/// one waits during the swap, and the hidden folder the zip is unpacked into when the data folder is on another volume.
+func updatePaths(bundle: String) -> (previous: String, previousOld: String, unpackNextToApp: String) {
+    let url = URL(fileURLWithPath: bundle)
+    let parent = url.deletingLastPathComponent().path
+    let base = url.deletingPathExtension().lastPathComponent
+    return (parent + "/.\(base).previous.app", parent + "/.\(base).previous-old.app", parent + "/.\(base).update")
+}
+
+/// nil when the install can start; else what keeps it from starting, in this order: nothing newer known, the release
+/// lacks its zip or its digest, Steam is starting the game (launch-option mode) or --quiet, the app runs from a translocated
+/// or read-only place or is the kept previous copy, its bundle or folder cannot be written, Dota 2 runs or starts, other
+/// work runs.
+func updateInstallBlock(_ i: UpdateInstallInputs) -> UpdateBlock? {
+    guard let rel = i.release, isNewerVersion(rel.version, than: i.current) else { return .noNewer }
+    guard rel.zipURL != nil, rel.zipBytes != nil else { return .noZip }
+    guard rel.sha256 != nil else { return .noDigest }
+    if i.viaSteamOption || i.quiet { return .launchOption }
+    if isTranslocated(i.bundlePath) { return .translocated }
+    if i.readOnlyVolume { return .readOnly }
+    let name = URL(fileURLWithPath: i.bundlePath).lastPathComponent
+    if name.hasPrefix(".") && name.hasSuffix(".previous.app") { return .previousCopy }
+    if !i.parentWritable { return .notWritable(URL(fileURLWithPath: i.bundlePath).deletingLastPathComponent().path) }
+    if !i.bundleWritable { return .notWritable(i.bundlePath) }
+    if i.gameRunning || i.launched { return .game }
+    if i.busy || i.stopping { return .busy }
+    return nil
+}
+
+/// One line for --update-check and the log.
+func updateBlockText(_ b: UpdateBlock) -> String {
+    switch b {
+    case .noNewer: return "no newer version is known"
+    case .noZip: return "the release has no Dota2Launcher zip on github.com"
+    case .noDigest: return "the release gives no SHA-256 digest for its zip, so it cannot be checked"
+    case .launchOption: return "not while Steam is starting the game through the launch option, or with --quiet"
+    case .translocated: return "the app runs from a temporary read-only place (macOS App Translocation); move it to Applications first"
+    case .readOnly: return "the app is on a read-only volume"
+    case .previousCopy: return "this is the kept previous version; open Dota 2 Launcher.app instead"
+    case .notWritable(let path): return "\(path) cannot be written by this user"
+    case .game: return "Dota 2 is running or starting"
+    case .busy: return "other work of the app is running"
+    }
+}
+
+/// The sheet when Install cannot start (nil: no sheet; with nothing newer the button is not shown). The release page is
+/// the way to update by hand.
+func updateBlockHelp(_ b: UpdateBlock, page: String) -> HelpText? {
+    let byHand = "Or update by hand: download the zip from the release page, unpack it and replace Dota 2 Launcher.app with it."
+    switch b {
+    case .noNewer: return nil
+    case .noZip, .noDigest:
+        return HelpText(title: "This release cannot be installed from the app", intro: "The \(updateBlockText(b)).",
+                        steps: [byHand], linkTitle: "Open the release page", linkURL: page)
+    case .launchOption:
+        return HelpText(title: "Open the app on its own to update", intro: "Steam started this window to start the game.",
+                        steps: ["Quit the app.", "Open Dota 2 Launcher from Applications and press Install again."])
+    case .translocated, .readOnly:
+        return HelpText(title: "Move the app to Applications first",
+                        intro: b == .translocated ? "macOS runs this copy from a temporary read-only place, which cannot be replaced."
+                            : "This copy is on a read-only volume, which cannot be replaced.",
+                        steps: ["Quit the app.", "In Finder, move Dota 2 Launcher.app into the Applications folder.",
+                                "Open it from there and press Install again."])
+    case .previousCopy:
+        return HelpText(title: "This is the kept previous version",
+                        steps: ["Quit the app.", "Open Dota 2 Launcher.app (next to this copy) and update from there."])
+    case .notWritable(let path):
+        return HelpText(title: "The app cannot replace itself here", intro: "\(path) cannot be written by this user.",
+                        steps: [byHand], linkTitle: "Open the release page", linkURL: page)
+    case .game:
+        return HelpText(title: "Quit Dota 2 first", steps: ["Quit Dota 2.", "Press Install again."])
+    case .busy:
+        return HelpText(title: "Other work is running", steps: ["Wait until the work shown in the window has finished.", "Press Install again."])
+    }
+}
+
+/// The confirmation before the install (the default button is Not now).
+func updateConfirmation(_ rel: ReleaseInfo, current: String, folder: String) -> ConfirmText {
+    let size = rel.zipBytes.map { " (\(byteText($0)))" } ?? ""
+    let body = "The app downloads \(rel.zipName ?? "the release's zip")\(size) from github.com, checks its size, SHA-256 and " +
+        "signature, puts version \(rel.version) in place of \(current) in \(folder) and opens it. Version \(current) is kept next " +
+        "to it as a hidden copy until the next update. The shader caches and settings stay as they are."
+    return ConfirmText(title: "Install version \(rel.version)?", body: body, confirm: "Install", cancel: "Not now")
+}
+
+/// The text line while the zip downloads: "Downloading version 1.2.0: 30.6 of 76.5 MB".
+func downloadText(version: String, done: Int, total: Int) -> String {
+    String(format: "Downloading version %@: %.1f of %.1f MB", version, Double(max(done, 0)) / 1e6, Double(max(total, 0)) / 1e6)
+}
+
+/// The window's text line when the install has ended (nil: done; the app opens the new version and quits).
+func updateInstallNotice(failure: String?, version: String) -> String {
+    guard let failure = failure else { return "Version \(version) is installed; opening it..." }
+    if failure == "stopped" { return "The update was stopped; nothing was changed." }
+    if failure == "Dota 2 is running" || failure.hasPrefix("Dota 2 was started") {
+        return "The update was stopped because Dota 2 was started; nothing was changed."
+    }
+    return "The update to \(version) failed: \(failure)."
+}
+
+/// The text line of the new version after the update opened it (--after-update).
+func afterUpdateNotice(version: String) -> String {
+    "Updated to version \(version). The version before is kept next to the app as a hidden copy until the next update."
+}
+
+/// /usr/bin/open's arguments for the new version: a new instance (the old one quits right after), with `extra` for it;
+/// `stdout` (tests only) waits for it and writes its output there.
+func relaunchArguments(app: String, extra: [String], stdout: String? = nil) -> [String] {
+    ["-n"] + (stdout.map { ["-W", "--stdout", $0] } ?? []) + [app] + (extra.isEmpty ? [] : ["--args"] + extra)
+}
+
+/// One entry of a zip's central directory (zipCentralDirectory).
+struct ZipEntry: Equatable {
+    var name: String
+    var isLink = false
+    var isDirectory = false
+    var bytes = 0   // its size unpacked
+}
+
+/// The entries of a zip, read from its central directory (no data is unpacked), or nil for anything that is not a plain
+/// zip: no end record, an archive spanning disks, zip64, entries outside the file, names that are not UTF-8.
+func zipCentralDirectory(_ data: Data) -> [ZipEntry]? {
+    let bytes = [UInt8](data.suffix(65_557)), base = data.count - bytes.count
+    func u16(_ b: [UInt8], _ o: Int) -> Int { Int(b[o]) | Int(b[o + 1]) << 8 }
+    func u32(_ b: [UInt8], _ o: Int) -> Int { u16(b, o) | u16(b, o + 2) << 16 }
+    guard bytes.count >= 22 else { return nil }
+    var end: Int?
+    for o in stride(from: bytes.count - 22, through: 0, by: -1) where bytes[o] == 0x50 && bytes[o + 1] == 0x4b && bytes[o + 2] == 5 && bytes[o + 3] == 6 {
+        end = o; break
+    }
+    guard let e = end, u16(bytes, e + 4) == 0, u16(bytes, e + 6) == 0 else { return nil }
+    let count = u16(bytes, e + 10), size = u32(bytes, e + 12), offset = u32(bytes, e + 16)
+    guard count != 0xffff, offset != 0xffff_ffff, offset + size <= base + e, offset >= 0 else { return nil }
+    let directory = [UInt8](data.subdata(in: offset..<(offset + size)))
+    var entries: [ZipEntry] = [], o = 0
+    for _ in 0..<count {
+        guard o + 46 <= directory.count, u32(directory, o) == 0x0201_4b50 else { return nil }
+        let host = directory[o + 5], unpacked = u32(directory, o + 24)
+        let nameLength = u16(directory, o + 28), extra = u16(directory, o + 30), comment = u16(directory, o + 32)
+        let attributes = u32(directory, o + 38)
+        guard unpacked != 0xffff_ffff, o + 46 + nameLength <= directory.count,
+              let name = String(bytes: directory[(o + 46)..<(o + 46 + nameLength)], encoding: .utf8) else { return nil }
+        let mode = host == 3 ? attributes >> 16 : 0 // the Unix mode, when the zip was made on Unix
+        entries.append(ZipEntry(name: name, isLink: mode & 0o170000 == 0o120000,
+                                isDirectory: name.hasSuffix("/") || mode & 0o170000 == 0o040000, bytes: unpacked))
+        o += 46 + nameLength + extra + comment
+    }
+    return entries
+}
+
+/// What is wrong with a release zip's entries before it is unpacked, or nil: every entry inside `top` (one folder,
+/// the app), no absolute path, no "..", "." or empty part, no backslash or NUL, nothing under a symbolic link (unpacking
+/// would write through it), at most 100,000 entries and `maxBytes` unpacked.
+func zipEntriesProblem(_ entries: [ZipEntry], top: String, maxBytes: Int = updateMaxUnpackedBytes) -> String? {
+    guard !entries.isEmpty else { return "the zip is empty" }
+    guard entries.count <= 100_000 else { return "the zip has too many entries" }
+    guard entries.reduce(0, { $0 + $1.bytes }) <= maxBytes else { return "the zip unpacks to more than \(byteText(maxBytes))" }
+    var links: [String] = []
+    for e in entries {
+        let path = e.name.hasSuffix("/") ? String(e.name.dropLast()) : e.name
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !e.name.hasPrefix("/"), !e.name.contains("\\"), !e.name.contains("\0"),
+              !parts.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." }) else { return "the zip has an unsafe entry name (\(e.name))" }
+        guard parts.first.map(String.init) == top, parts.count > 1 || e.isDirectory else { return "the zip holds something other than \(top) (\(e.name))" }
+        if e.isLink { links.append(path) }
+    }
+    for e in entries {
+        if let link = links.first(where: { e.name.hasPrefix($0 + "/") }) { return "the zip has entries under the symbolic link \(link)" }
+    }
+    return nil
+}
+
+/// What is wrong with the unpacked app before anything is moved, or nil: exactly one item, `top`, in the unpacked folder;
+/// its signature verified (codesign --verify --deep --strict); this app's bundle identifier; the release's version,
+/// newer than the running one; its executable there.
+func unpackedAppProblem(topItems: [String], top: String, info: [String: Any]?, bundleID: String, release: String, current: String,
+                        signatureOK: Bool, executableExists: (String) -> Bool) -> String? {
+    guard topItems == [top] else { return "the zip does not hold exactly one \(top) (it holds \(topItems.sorted().joined(separator: ", ")))" }
+    guard signatureOK else { return "the new app's signature does not verify" }
+    guard let info = info else { return "the new app has no readable Info.plist" }
+    guard (info["CFBundleIdentifier"] as? String) == bundleID else {
+        return "the new app is another app (bundle identifier \(info["CFBundleIdentifier"] as? String ?? "none"))"
+    }
+    let version = info["CFBundleShortVersionString"] as? String ?? "none"
+    guard version == release else { return "the new app is version \(version), not \(release)" }
+    guard isNewerVersion(version, than: current) else { return "the new app (\(version)) is not newer than this one (\(current))" }
+    guard let executable = info["CFBundleExecutable"] as? String, !executable.isEmpty, !executable.contains("/"), executable != "..",
+          executableExists(executable) else { return "the new app's program is missing" }
+    return nil
 }

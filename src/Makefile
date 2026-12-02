@@ -201,7 +201,7 @@ readme-icons: launcher/icon.swift launcher/icon.json
 # The version in Info.plist comes from appVersion in launcher/Core.swift (one place).
 APP_VERSION := $(shell sed -n 's/^let appVersion = "\(.*\)"/\1/p' launcher/Core.swift)
 # The app's Swift sources.
-LAUNCHER_SOURCES := main.swift Core.swift Invoker.swift Incremental.swift Update.swift SystemInfo.swift Sections.swift FullSet.swift CleanCache.swift KosmicKrisp.swift TextLibs.swift FontsDerive.swift Help.swift DockProgress.swift WorkAlert.swift
+LAUNCHER_SOURCES := main.swift Core.swift Invoker.swift Incremental.swift Update.swift SystemInfo.swift Sections.swift FullSet.swift CleanCache.swift KosmicKrisp.swift TextLibs.swift FontsDerive.swift Help.swift DockProgress.swift WorkAlert.swift AppUpdate.swift
 # $(1) = app bundle, $(2) = bundle identifier, $(3) = name.
 define LAUNCHER_PLIST
 	@printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \

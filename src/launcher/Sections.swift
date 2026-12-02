@@ -299,6 +299,33 @@ func bringToFront(_ window: NSWindow) {
 /// An instruction as a sheet on the window: the one pattern for every instruction the window gives (the texts and
 /// the conditions that decide whether one is needed are in Help.swift; call this only when the condition returned
 /// one). OK closes it (the default button); a link button, when the text has one, opens that page.
+/// A line of text to take along (the launch option): shown whole, selectable, with a Copy button that puts it on the
+/// clipboard and says so, without closing the sheet.
+func copyLine(_ text: String, width: CGFloat = 420) -> NSView {
+    let button = NSButton(title: "Copy", target: nil, action: nil)
+    button.bezelStyle = .rounded
+    button.sizeToFit()
+    let buttonWidth = max(button.frame.width, 74)
+    let field = NSTextField(wrappingLabelWithString: text)
+    field.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    field.isSelectable = true
+    field.lineBreakMode = .byCharWrapping
+    field.preferredMaxLayoutWidth = width - buttonWidth - 10
+    let textHeight = max(field.sizeThatFits(NSSize(width: width - buttonWidth - 10, height: 1000)).height, 16)
+    let height = max(textHeight, button.frame.height)
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+    field.frame = NSRect(x: 0, y: (height - textHeight) / 2, width: width - buttonWidth - 10, height: textHeight)
+    button.frame = NSRect(x: width - buttonWidth, y: (height - button.frame.height) / 2, width: buttonWidth, height: button.frame.height)
+    button.onAction { button in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        button.title = "Copied"
+    }
+    view.addSubview(field)
+    view.addSubview(button)
+    return view
+}
+
 func showHelp(_ help: HelpText, on window: NSWindow?) {
     let alert = NSAlert()
     alert.alertStyle = .informational
@@ -306,6 +333,7 @@ func showHelp(_ help: HelpText, on window: NSWindow?) {
     alert.informativeText = help.body
     alert.addButton(withTitle: "OK")
     if let title = help.linkTitle, help.linkURL != nil { alert.addButton(withTitle: title) }
+    if let text = help.copyText { alert.accessoryView = copyLine(text) }
     let answered: (NSApplication.ModalResponse) -> Void = { response in
         guard response == .alertSecondButtonReturn, let link = help.linkURL, let url = URL(string: link) else { return }
         NSWorkspace.shared.open(url)

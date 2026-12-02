@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.0 - 2026-12-02
+
+- With the app set as Steam's launch option, a start of the game opened a window of the app that waited for another
+  Play (a second window when the app was already open). A copy that Steam starts now starts the game at once; only
+  Steam's own Play with shader work due still shows the window, to run or skip that work. That copy also no longer
+  puts a second launcher icon in the Dock for as long as the game runs.
+- The build tries every address of a source download once before it waits on a server that is down (a dead server
+  cost a release build six minutes).
+- The sheet with the steps for Steam's launch option now shows the exact text on a line of its own with a **Copy**
+  button, so it can be pasted into Steam instead of typed.
+- CI keeps the text libraries' source downloads and the ValveResourceFormat CLI between runs, so a download server
+  that is down no longer fails a build.
+- The app can update itself. **Advanced settings > Updates** shows whether a newer version exists, with **Check now**,
+  **Install** (with the new version's number) and **What's new** (the release page). "Check for updates
+  automatically" (on by default) asks github.com once a day; nothing about you or the Mac is sent, and with it off the
+  app contacts the network only when you press Check now. While a newer version is known, one line in the main window
+  says so.
+- **Install** asks first, then downloads the release's zip from GitHub, checks its size and SHA-256 against GitHub's
+  digest, its contents, signature, bundle identifier and version, puts the new version in place of this one (same
+  path, so Steam's launch option keeps working) and opens it. The version before is kept next to the app as a hidden
+  `.Dota 2 Launcher.previous.app` until the next update. Never while Dota 2 or other work runs, and never when Steam
+  starts the app through its launch option.
+- `--update-check` prints this version, the latest release and whether the window could install it.
+- On a small display, when the open sections scroll, a thin line now marks the top and bottom edge of the scrolling
+  area and the scroll bar stays visible, so it is clear there is more below. With room enough the window is unchanged.
+
 ## 1.0.1 - 2026-12-02
 
 - Fixed: on a small display (a 14-inch MacBook) the window grew past the bottom of the screen when Advanced settings

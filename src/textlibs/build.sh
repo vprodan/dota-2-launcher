@@ -46,6 +46,7 @@ FC_URL=https://www.freedesktop.org/software/fontconfig/release/fontconfig-$FC_VE
 FC_SHA256=dc62447533bca844463a3c3fd4083b57c90f18a70506e7a9f4936b5a1e516a99
 FT_VERSION=2.5.3
 FT_URL=https://download.savannah.gnu.org/releases/freetype/freetype-old/freetype-$FT_VERSION.tar.bz2
+FT_MIRROR=https://sourceforge.net/projects/freetype/files/freetype2/$FT_VERSION/freetype-$FT_VERSION.tar.bz2/download   # FreeType's own second home
 FT_SHA256=c0848b29d52ef3ca27ad92e08351f023c5e24ce8cea7d8fe69fc96358e65f75e
 # bohoomil's fontconfig-ultimate, the commit that added this revision of the patch; its README carries the licence
 INF_COMMIT=1186f7aef4fa37ff7947f809cf1242579bfc2671
@@ -75,13 +76,28 @@ PREFIX=/nonexistent/textlibs
 
 step() { echo; echo "=== textlibs: $* ($(date +%H:%M:%S))"; }
 fail() { echo "textlibs: $*" >&2; exit 1; }
-fetch() { # fetch <file name> <url> <sha256>
-    local f="$V/dl/$1"
-    if [ -f "$f" ] && [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$3" ]; then return; fi
+fetch() { # fetch <file name> <sha256> <url> [<mirror url>...]: the first address that gives the pinned bytes
+    # The projects' download servers are sometimes down for minutes (two release builds failed on a 504). Every address
+    # is tried once and quickly first, so a dead server costs seconds when another address has the file; only when none
+    # answers is each tried again with patience. Whatever answers, only the pinned SHA-256 is accepted.
+    local name="$1" sha="$2" f="$V/dl/$1" url pass
+    shift 2
+    if [ -f "$f" ] && [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ]; then return; fi
+    for pass in quick patient; do
+        for url in "$@"; do
+            rm -f "$f.part"
+            if [ $pass = quick ]; then
+                curl -fL --connect-timeout 10 --max-time 120 --silent --show-error -o "$f.part" "$url" || true
+            else
+                curl -fL --connect-timeout 20 --max-time 300 --retry 6 --retry-delay 20 --retry-all-errors --silent --show-error \
+                    -o "$f.part" "$url" || true
+            fi
+            if [ -f "$f.part" ] && [ "$(shasum -a 256 "$f.part" | cut -d' ' -f1)" = "$sha" ]; then mv "$f.part" "$f"; return; fi
+            echo "textlibs: $name not obtained from $url ($pass try)" >&2
+        done
+    done
     rm -f "$f.part"
-    curl -fL --retry 3 --silent --show-error -o "$f.part" "$2"
-    [ "$(shasum -a 256 "$f.part" | cut -d' ' -f1)" = "$3" ] || { rm -f "$f.part"; fail "$1 does not have the pinned SHA-256 ($2)"; }
-    mv "$f.part" "$f"
+    fail "$name could not be downloaded with the pinned SHA-256 from any of its addresses"
 }
 unpack() { # unpack <tarball> <folder>: a fresh tree
     rm -rf "$V/src/$2"
@@ -109,13 +125,13 @@ rm -rf "$V/src" "$V/stage" "$V/log" "$V/out.new"
 mkdir -p "$V/src" "$V/stage/lib" "$V/stage/glib/glib-2.0" "$V/log"
 
 step "sources"
-fetch harfbuzz-$HB_VERSION.tar.bz2 "$HB_URL" $HB_SHA256
-fetch fontconfig-$FC_VERSION.tar.bz2 "$FC_URL" $FC_SHA256
-fetch freetype-$FT_VERSION.tar.bz2 "$FT_URL" $FT_SHA256
-fetch $INF_PATCH "$INF_URL" $INF_SHA256
-fetch fontconfig-ultimate-README.md "$INF_README_URL" $INF_README_SHA256
-fetch glib-$GLIB_VERSION.tar.xz "$GLIB_URL" $GLIB_SHA256
-fetch pango-$PANGO_VERSION.tar.xz "$PANGO_URL" $PANGO_SHA256
+fetch harfbuzz-$HB_VERSION.tar.bz2 $HB_SHA256 "$HB_URL"
+fetch fontconfig-$FC_VERSION.tar.bz2 $FC_SHA256 "$FC_URL"
+fetch freetype-$FT_VERSION.tar.bz2 $FT_SHA256 "$FT_URL" "$FT_MIRROR"
+fetch $INF_PATCH $INF_SHA256 "$INF_URL"
+fetch fontconfig-ultimate-README.md $INF_README_SHA256 "$INF_README_URL"
+fetch glib-$GLIB_VERSION.tar.xz $GLIB_SHA256 "$GLIB_URL"
+fetch pango-$PANGO_VERSION.tar.xz $PANGO_SHA256 "$PANGO_URL"
 
 step "GLib $GLIB_VERSION headers"
 unpack glib-$GLIB_VERSION.tar.xz glib-$GLIB_VERSION
