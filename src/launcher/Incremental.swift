@@ -396,7 +396,7 @@ struct LaunchFlags: Equatable {
     /// With a value each, but --preview-option.
     static let previewNames = ["--preview-open", "--preview-work", "--preview-idle", "--preview-firststart", "--preview-option",
                                "--preview-notify", "--preview-help", "--preview-kk", "--preview-textlibs", "--preview-warn",
-                               "--preview-launchoption"]
+                               "--preview-launchoption", "--preview-screen-height"]
     /// The commands: what follows one is its arguments (and may still hold flags).
     static let commands = ["--info", "--rebuild", "--prepare", "--derive", "--repair", "--clean", "--update", "--fingerprint",
                            "--plan", "--diff", "--delta-run", "--tier-run", "--kosmickrisp", "--textlibs", "--system", "--system-json", "--help"]

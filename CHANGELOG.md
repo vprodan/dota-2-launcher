@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 - 2026-12-02
+
+- Fixed: on a small display (a 14-inch MacBook) the window grew past the bottom of the screen when Advanced settings
+  was opened. The window is now never taller than its screen has room for; the sections scroll inside it, and the
+  status rows and the Rebuild and Play buttons stay in view.
+
 ## 1.0.0 - 2026-12-01
 
 First public version. Dota 2 Launcher builds complete shader caches for Dota 2 on Apple Silicon from your own game

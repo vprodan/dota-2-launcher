@@ -432,7 +432,14 @@ final class Launcher: NSObject, NSApplicationDelegate {
         let forceOpen = previewMode ? launchFlags["--preview-open"].map { $0 == "1" } : nil
         sections = SectionsPanel(width: width, launcher: self, remember: !previewMode, forceOpen: forceOpen)
         sections.onResize = { [weak self] in self?.layoutWindow() }
-        view.addSubview(sections)
+        // in a scroll view: on a small screen the open sections are taller than the screen has room for (layoutWindow)
+        sectionsScroll.documentView = sections
+        sectionsScroll.drawsBackground = false
+        sectionsScroll.borderType = .noBorder
+        sectionsScroll.hasVerticalScroller = true
+        sectionsScroll.autohidesScrollers = true
+        sectionsScroll.scrollerStyle = .overlay
+        view.addSubview(sectionsScroll)
 
         // Buttons: clear space above them and between them.
         rebuildButton.target = self
@@ -457,6 +464,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
     }
     let top = NSView()
     var sections: SectionsPanel!
+    let sectionsScroll = NSScrollView()
 
     /// The pre-flight warnings (Help.swift, preflightWarnings): one line each under the small line, with a warning
     /// symbol, in the secondary colour; none when nothing is wrong, and then the window is as it was without them. Read
@@ -506,14 +514,29 @@ final class Launcher: NSObject, NSApplicationDelegate {
     }
 
     /// Stacks buttons, sections and the top part from the bottom up and sizes the window to them, keeping
-    /// its top edge where it is.
+    /// its top edge where it is. The window never gets taller than its screen has room for: the sections then scroll
+    /// (a 14-inch display is 982 points high; both sections open with the experimental rows are about 1,000), and a
+    /// window that would reach below the screen's usable area is moved up. In --preview,
+    /// --preview-screen-height <points> stands in for the screen's usable height.
     func layoutWindow() {
         let buttonsBand: CGFloat = 52
-        sections.frame.origin = NSPoint(x: 0, y: buttonsBand)
-        top.frame.origin = NSPoint(x: 0, y: sections.frame.maxY + 12)
+        let chrome = window.frameRect(forContentRect: .zero).height // the title bar
+        var visible = (window.screen ?? NSScreen.main)?.visibleFrame
+        if previewMode, let forced = launchFlags["--preview-screen-height"].flatMap(Double.init), var v = visible {
+            v.origin.y = v.maxY - CGFloat(forced); v.size.height = CGFloat(forced); visible = v
+        }
+        let shown = sectionsShownHeight(content: Double(sections.frame.height), screen: visible.map { Double($0.height) },
+                                        fixed: Double(chrome + buttonsBand + 12 + top.frame.height))
+        sections.frame.origin = .zero
+        sectionsScroll.frame = NSRect(x: 0, y: buttonsBand, width: top.frame.width, height: CGFloat(shown))
+        top.frame.origin = NSPoint(x: 0, y: sectionsScroll.frame.maxY + 12)
         let old = window.frame
         var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: top.frame.width, height: top.frame.maxY))
         frame.origin = NSPoint(x: old.minX, y: old.maxY - frame.height)
+        if let v = visible { // kept inside the screen's usable area (its top edge first when both cannot hold)
+            if frame.minY < v.minY { frame.origin.y = v.minY }
+            if frame.maxY > v.maxY { frame.origin.y = v.maxY - frame.height }
+        }
         window.setFrame(frame, display: true, animate: window.isVisible)
     }
 
@@ -1240,6 +1263,7 @@ let usage = "usage: Dota2Launcher [--quiet] [game command...]   (the window)\n" 
     "       --preview-kk notbuilt|stale|built|on|steam|nocaches (the KosmicKrisp row in that state),\n" +
     "       --preview-textlibs off|on|prepared|steam|changed|nogame (the text libraries' row in that state),\n" +
     "       --preview-launchoption set|othercopy|notset|othercommand|unknown (what Steam's launch option holds),\n" +
+    "       --preview-screen-height <points> (the screen's usable height: the sections scroll when they do not fit),\n" +
     "       --preview-warn lowpower,memory,thermal,refresh (sample pre-flight warnings)"
 
 /// The text of the replay's progress, for the window and the command line: short enough for the window's line with the

@@ -3,7 +3,7 @@
 import CryptoKit
 import Foundation
 
-let appVersion = "1.0.0"
+let appVersion = "1.0.1"
 let appName = "Dota 2 Launcher"
 let projectPage = "https://github.com/vprodan/dota-2-launcher"
 

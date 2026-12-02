@@ -1163,3 +1163,14 @@ func prepareFontsNotice(failure: String?, seconds: Int, learned: Int, derived: I
     }
     return "Fonts prepared from the game files: \(derived), next to the \(learned) learned; the next start of the game prepares them (\(seconds) s)."
 }
+
+// MARK: - The window on a small screen
+
+/// How much of the sections' height the window shows: all of it when the screen has the room, else what is left of the
+/// screen's usable height after the window's fixed parts (`fixed`: title bar, the part above the sections, the buttons),
+/// and the sections scroll. Never less than 120 points, so a section's rows stay reachable on any screen. `screen` nil
+/// (no screen known): all of it.
+func sectionsShownHeight(content: Double, screen: Double?, fixed: Double) -> Double {
+    guard let screen = screen else { return content }
+    return min(content, max(120, screen - fixed))
+}

@@ -307,7 +307,8 @@ The product is ONE app; there are no production scripts.
   release on a `v*` tag (zip + Pango's source; no checksum file). The text libraries' gate cannot run there:
   `src/textlibs/verified.txt` lists the library byte sets that passed it, `src/textlibs/known.txt` the game files;
   a tagged build whose bytes are not listed fails (MAINTAINING "Text libraries (experimental)"). Runner label
-  `macos-latest` (the pinned `macos-26` got no runner). The public history is one commit: amend and force-push.
+  `macos-latest` (the pinned `macos-26` got no runner). 1.0.0 is one commit; from 1.0.1 (2026-12-02) releases are
+  ordinary commits on top with a new version and tag: no more amending or force-pushing `main`.
 - `experiments/` - bench.sh + frames-summary.py (the measurement harness), workloads.sh,
   mvk-hitches.py, herodemo.lua, fozjoin, ab-compare.py / bench-json.py, misslog/, invoker/; see its README
 - `docs/` - `README.md` (index), `results.md` (detailed and historical measurements moved out of the README on 2026-11-28), `MAINTAINING.md`, `FINDINGS.md` (experiment log; every experiment gets an entry),

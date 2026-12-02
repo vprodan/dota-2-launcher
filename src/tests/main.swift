@@ -1428,6 +1428,10 @@ section("Steam's launch option: VDF, the account, the state, the texts") {
                             executable: NSHomeDirectory() + "/x/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher") == .set, "$HOME in the program's path is the home folder")
     check(launchOptionState("~/x/Dota2Launcher %command%", executable: NSHomeDirectory() + "/x/Dota2Launcher") == .set, "a leading ~ too")
     check(launchOptionState("\"$APPS/Dota2Launcher\" %command%", executable: "/a/Dota2Launcher") == .unknown, "another variable: unknown, not another command")
+    check(sectionsShownHeight(content: 300, screen: 1400, fixed: 330) == 300, "sections that fit are shown whole")
+    check(sectionsShownHeight(content: 760, screen: 900, fixed: 330) == 570, "taller than the screen has room for: the room, and they scroll")
+    check(sectionsShownHeight(content: 760, screen: 400, fixed: 330) == 120, "never less than 120 points of sections")
+    check(sectionsShownHeight(content: 760, screen: nil, fixed: 330) == 760, "no screen known: whole")
     for bad in ["nan", "inf", "1e30", "-5"] {
         check(textLibsFontsSeenLine("fonts-seen 1\ne\tx\nprewarm\tat_ms=1\tms=\(bad)\tentries=1\tof=1\tcomplete=1\n").contains("an unknown time"), "a time of \(bad) in the fonts file is not shown")
     }

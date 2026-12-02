@@ -560,6 +560,10 @@ the first use of a font is most of the text hitches (FINDINGS 2026-12-01, three 
   changes are `patches/textlibs/` in the release's source archive.
 - Revert: untick the row; or build the app without `make textlibs` (`rm -rf vendor/textlibs`, `make`).
 
+- The window on a small screen (since 1.0.1): `layoutWindow` caps the window to its screen's usable height and the
+  sections scroll (`sectionsShownHeight` in `Help.swift`); `--preview --preview-open 1 --preview-screen-height 900`
+  shows it at a 14-inch display's height.
+
 ## Running experiments
 
 Rules (full text in `offline-testing.md`): Steam in Offline Mode, one variable per experiment,
