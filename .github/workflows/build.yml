@@ -93,6 +93,9 @@ jobs:
         with:
           path: vendor/textlibs/dl
           key: textlibs-dl-${{ hashFiles('src/textlibs/build.sh') }}
+          # an older cache serves too when build.sh changed: build.sh checks every tarball by its pinned SHA-256 and
+          # downloads what is missing or different (a release build failed on a 503 when build.sh's change missed the cache)
+          restore-keys: textlibs-dl-
       - name: Text libraries (experimental option)
         run: |
           src/textlibs/build.sh
