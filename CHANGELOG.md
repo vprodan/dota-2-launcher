@@ -2,6 +2,8 @@
 
 ## 1.2.0 - 2026-12-03
 
+- The build has a second download address for HarfBuzz and Fontconfig (Linux From Scratch's archive, checked by the
+  same SHA-256), so freedesktop.org being down no longer stops a release build.
 - **Launch settings** in Advanced settings (all off by default): Apple's Metal HUD, skip the intro video, `-prewarm_panorama`,
   the developer console and game threads (Unset or 1 to the Mac's CPU count; 8 measured about 1.5% more average FPS). Only switches the game's libraries have are offered. They are added to the game's command when Steam starts it through the app's
   launch option; a flag already in Steam's own options is not added twice.

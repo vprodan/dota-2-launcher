@@ -40,9 +40,11 @@ J=4
 
 HB_VERSION=0.9.35
 HB_URL=https://www.freedesktop.org/software/harfbuzz/release/harfbuzz-$HB_VERSION.tar.bz2
+HB_MIRROR=https://ftp.osuosl.org/pub/blfs/conglomeration/harfbuzz/harfbuzz-$HB_VERSION.tar.bz2   # Linux From Scratch's archive
 HB_SHA256=0aa1a8aba6f502321cf6fef3c9d2c73dde48389c5ed1d3615a7691944c2a06ed
 FC_VERSION=2.11.1
 FC_URL=https://www.freedesktop.org/software/fontconfig/release/fontconfig-$FC_VERSION.tar.bz2
+FC_MIRROR=https://ftp.osuosl.org/pub/blfs/conglomeration/fontconfig/fontconfig-$FC_VERSION.tar.bz2   # the same archive
 FC_SHA256=dc62447533bca844463a3c3fd4083b57c90f18a70506e7a9f4936b5a1e516a99
 FT_VERSION=2.5.3
 FT_URL=https://download.savannah.gnu.org/releases/freetype/freetype-old/freetype-$FT_VERSION.tar.bz2
@@ -125,8 +127,8 @@ rm -rf "$V/src" "$V/stage" "$V/log" "$V/out.new"
 mkdir -p "$V/src" "$V/stage/lib" "$V/stage/glib/glib-2.0" "$V/log"
 
 step "sources"
-fetch harfbuzz-$HB_VERSION.tar.bz2 $HB_SHA256 "$HB_URL"
-fetch fontconfig-$FC_VERSION.tar.bz2 $FC_SHA256 "$FC_URL"
+fetch harfbuzz-$HB_VERSION.tar.bz2 $HB_SHA256 "$HB_URL" "$HB_MIRROR"
+fetch fontconfig-$FC_VERSION.tar.bz2 $FC_SHA256 "$FC_URL" "$FC_MIRROR"
 fetch freetype-$FT_VERSION.tar.bz2 $FT_SHA256 "$FT_URL" "$FT_MIRROR"
 fetch $INF_PATCH $INF_SHA256 "$INF_URL"
 fetch fontconfig-ultimate-README.md $INF_README_SHA256 "$INF_README_URL"
