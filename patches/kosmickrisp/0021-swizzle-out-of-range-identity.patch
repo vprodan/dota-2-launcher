@@ -1,0 +1,47 @@
+Dota 2 Launcher: an out-of-range component swizzle of an image view is read as identity for its component. Dota 2
+creates its BC1 views with alpha VK_COMPONENT_SWIZZLE_MAX_ENUM (0x7FFFFFFF); vk_swizzle_to_pipe hit UNREACHABLE
+(undefined in a release build) and the composed swizzle took alpha from red, so alpha-tested hero materials lost
+every dark-red fragment (Drow Ranger's arcana set, Broodmother in the main menu). MoltenVK draws them. FINDINGS
+2026-12-02, "The missing heroes on KosmicKrisp traced...". MIT, as the file it changes.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -18,8 +18,12 @@
+ 
+ #include "vk_format.h"
+ 
++/* An out-of-range value (Dota 2 passes VK_COMPONENT_SWIZZLE_MAX_ENUM in the
++ * alpha of its BC1 views) is read as identity (MoltenVK draws these); without
++ * it the composed swizzle took alpha from red and alpha-tested draws vanished.
++ */
+ static enum pipe_swizzle
+-vk_swizzle_to_pipe(VkComponentSwizzle swizzle)
++vk_swizzle_to_pipe(VkComponentSwizzle swizzle, enum pipe_swizzle identity)
+ {
+    switch (swizzle) {
+    case VK_COMPONENT_SWIZZLE_R:
+@@ -35,7 +39,7 @@
+    case VK_COMPONENT_SWIZZLE_ZERO:
+       return PIPE_SWIZZLE_0;
+    default:
+-      UNREACHABLE("Invalid component swizzle");
++      return identity;
+    }
+ }
+ 
+@@ -122,10 +126,10 @@
+          .min_lod_clamp =
+             pdev->info.gpu_apple_family >= 11 ? view->vk.min_lod : 0.0f,
+       };
+-      uint8_t view_swizzle[4] = {vk_swizzle_to_pipe(view->vk.swizzle.r),
+-                                 vk_swizzle_to_pipe(view->vk.swizzle.g),
+-                                 vk_swizzle_to_pipe(view->vk.swizzle.b),
+-                                 vk_swizzle_to_pipe(view->vk.swizzle.a)};
++      uint8_t view_swizzle[4] = {vk_swizzle_to_pipe(view->vk.swizzle.r, PIPE_SWIZZLE_X),
++                                 vk_swizzle_to_pipe(view->vk.swizzle.g, PIPE_SWIZZLE_Y),
++                                 vk_swizzle_to_pipe(view->vk.swizzle.b, PIPE_SWIZZLE_Z),
++                                 vk_swizzle_to_pipe(view->vk.swizzle.a, PIPE_SWIZZLE_W)};
+       util_format_compose_swizzles(supported_format->unswizzle.channels,
+                                    view_swizzle, view_layout.swizzle.channels);
+ 

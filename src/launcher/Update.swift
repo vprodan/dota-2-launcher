@@ -840,10 +840,16 @@ func runDueWork(forceRebuild: Bool = false, approved: CacheState? = nil,
     guard let held = lock else { return lockFailure }
     defer { held.release() }
     recoverInterruptedPutBack()
+    recoverMetalSwap()
     let state = readState(forceRebuild: forceRebuild)
     guard dueWorkKind(state) != nil else { return nothingDue }
     // the window decided on `approved` (automatic rebuilds on or off, Try again): other work due now is decided anew
     if let approved = approved, dueWorkKind(approved) != dueWorkKind(state) { return otherWorkDue }
+    // the work replays through MoltenVK into Apple's cache: MoltenVK's folder in place (KosmicKrisp.swift), the resting
+    // one back after it
+    if let failure = ensureMetalFolder(.moltenVK, why: "the shader work") { return failure }
+    // (not after a stop: Skip and play or Quit, the game may be starting; its start puts its folder in place)
+    defer { if !Work.stopped && !isRunning("dota2") { ensureMetalFolder(metalRestingNow(), why: "after the shader work") } }
     // only a changed hint: the update check; everything else goes through rebuildCaches (put-back, blob, rebuild)
     let update = state.updateDue != nil && state.rebuildReason == nil && !state.restoreBlob && !state.levelPlan.isPutBack
     let key = failureKey(currentStamp(macos: macOSBuild(), list: nil))

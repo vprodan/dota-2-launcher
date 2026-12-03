@@ -7,22 +7,30 @@ import Cocoa
 
 final class FullSetFeature: WindowFeature {
     override class func register() {
+        // one row of two buttons since 2026-12-02: Build the full set and Remove the shader caches (CleanCache.swift), each
+        // with its status line under it; the removal's words are in its confirmation
         WindowRows.add(.advanced, group: "Shaders", column: .full, order: 10) { context in
             let note = rowNote(fullSetNote(), lines: 3, width: context.width)
-            // the button and its status line flush left with the note (Sections.swift, rowFlushLeftButton)
-            let (buttons, button) = rowFlushLeftButton("Build the full set", width: min(context.width, 220)) { _ in buildFullSet(context.launcher) }
-            let status = rowNote("", width: context.width)
+            let buttons = rowButtons([("Build the full set", { _ in buildFullSet(context.launcher) }),
+                                      ("Remove the shader caches", { _ in CleanCacheFeature.removeClicked(context.launcher) })], width: context.width)
+            let pair = buttons.subviews.compactMap { $0 as? NSButton }
+            let (statuses, fullStatus, cleanStatus) = rowTwoNotes(lines: 2, width: context.width)
             func update() {
                 let launcher = context.launcher
                 let (text, available) = fullSetStatus(launcher)
-                status.control.stringValue = text
+                fullStatus.stringValue = text
+                fullStatus.toolTip = text
                 // also enabled while Dota or other work runs: the click then says what to do first (Help.swift)
-                button?.isEnabled = available && launcher.stopping == nil // off while Skip or Quit waits for a file step
+                pair.first?.isEnabled = available && launcher.stopping == nil // off while Skip or Quit waits for a file step
+                let (clean, removable) = CleanCacheFeature.status(launcher)
+                cleanStatus.stringValue = clean
+                cleanStatus.toolTip = clean
+                pair.last?.isEnabled = removable && launcher.stopping == nil
             }
             update()
             // follows the window's state (Launcher.refresh posts it); the observer lives as long as the window
             NotificationCenter.default.addObserver(forName: .launcherRefreshed, object: nil, queue: .main) { _ in update() }
-            return [note, buttons, status]
+            return [note, buttons, statuses]
         }
     }
 

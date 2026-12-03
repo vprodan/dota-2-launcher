@@ -122,14 +122,25 @@ TL_RES := $(LAUNCHER)/Contents/Resources/textlibs
 TL_LIBS := $(if $(wildcard $(TEXTLIBS_OUT)/libraries.txt),$(shell cat '$(TEXTLIBS_OUT)/libraries.txt'))
 TL_MISSING := $(filter-out $(notdir $(wildcard $(addprefix $(TEXTLIBS_OUT)/,$(TL_LIBS)))),$(TL_LIBS))
 TL_HAVE := $(if $(and $(TL_LIBS),$(wildcard $(TEXTLIBS_OUT)/known.txt)),$(if $(TL_MISSING),,yes))
+# The app's own check after a Dota update changed one of the game's text files (TextLibs.swift): the identity gate's
+# behaviour checks (textlibs/gate.sh into Resources/textlibs/) and their test programs (TEXTLIBS_OUT/gate/, built by
+# textlibs/gate-build.sh, into Helpers/textlibs-gate/). Without them the app checks symbols only.
+TL_GATE := $(LAUNCHER)/Contents/Helpers/textlibs-gate
+TL_GATE_PROGRAMS := textbench ftglyphs pangocases prewarmguard
+TL_GATE_HAVE := $(if $(TL_HAVE),$(if $(filter-out $(notdir $(wildcard $(TEXTLIBS_OUT)/gate/*)),$(TL_GATE_PROGRAMS)),,yes))
 .PHONY: textlibs
 textlibs:
-	@rm -rf $(TL_DIR) $(TL_RES)
+	@rm -rf $(TL_DIR) $(TL_RES) $(TL_GATE)
 ifneq ($(TL_HAVE),)
 	@mkdir -p $(TL_DIR) $(TL_RES)
 	@for l in $(TL_LIBS); do cp '$(TEXTLIBS_OUT)'/$$l $(TL_DIR)/; done
 	@cp '$(TEXTLIBS_OUT)/libraries.txt' '$(TEXTLIBS_OUT)/known.txt' $(TL_RES)/
 	@if [ -f '$(TEXTLIBS_OUT)/build.txt' ]; then cp '$(TEXTLIBS_OUT)/build.txt' $(TL_RES)/; fi
+endif
+ifneq ($(TL_GATE_HAVE),)
+	@mkdir -p $(TL_GATE)
+	@for t in $(TL_GATE_PROGRAMS); do cp '$(TEXTLIBS_OUT)'/gate/$$t $(TL_GATE)/; done
+	@cp textlibs/gate.sh $(TL_RES)/
 endif
 
 # game-launch (launch/game-launch.c; arm64): starts the game as dota.sh does, with the KosmicKrisp shim's folder and/or
@@ -201,7 +212,7 @@ readme-icons: launcher/icon.swift launcher/icon.json
 # The version in Info.plist comes from appVersion in launcher/Core.swift (one place).
 APP_VERSION := $(shell sed -n 's/^let appVersion = "\(.*\)"/\1/p' launcher/Core.swift)
 # The app's Swift sources.
-LAUNCHER_SOURCES := main.swift Core.swift Invoker.swift Incremental.swift Update.swift SystemInfo.swift Sections.swift FullSet.swift CleanCache.swift KosmicKrisp.swift TextLibs.swift FontsDerive.swift Help.swift DockProgress.swift WorkAlert.swift AppUpdate.swift
+LAUNCHER_SOURCES := main.swift Core.swift Invoker.swift Incremental.swift Update.swift SystemInfo.swift Sections.swift FullSet.swift CleanCache.swift KosmicKrisp.swift TextLibs.swift MachO.swift LaunchSettings.swift FontsDerive.swift Help.swift DockProgress.swift WorkAlert.swift AppUpdate.swift
 # $(1) = app bundle, $(2) = bundle identifier, $(3) = name.
 define LAUNCHER_PLIST
 	@printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
@@ -239,7 +250,7 @@ bin/VcsExport.dll: VcsExport.cs
 test: bin/tests/incremental-tests bin/tests/rules-tests
 	bin/tests/incremental-tests
 	bin/tests/rules-tests
-bin/tests/incremental-tests: launcher/Incremental.swift launcher/Help.swift launcher/FontsDerive.swift tests/main.swift
+bin/tests/incremental-tests: launcher/Incremental.swift launcher/Help.swift launcher/FontsDerive.swift launcher/MachO.swift tests/main.swift
 	@mkdir -p bin/tests
 	xcrun --sdk macosx swiftc -O -target arm64-apple-macos12.0 $^ -o $@
 # Invoker's shader-quality and tier table rules (invoker-rules.h) on fixtures; C++ only (no Swift): `make -C src bin/tests/rules-tests`.

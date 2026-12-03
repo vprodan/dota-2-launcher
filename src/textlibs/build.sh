@@ -11,8 +11,8 @@
 #            headers and the GLib stubs
 #   out/     libharfbuzz.dylib, libfontconfig.dylib, libfreetype.dylib, libpango-1.0.dylib, libpangoft2-1.0.dylib
 #            (ad hoc signed), libraries.txt (their names, one per line: what the app bundles and loads), build.txt
-#            (what they were built from) and licenses/; known.txt is added by src/textlibs/verify.sh when the
-#            identity gate passes
+#            (what they were built from), licenses/ and gate/ (the gate's test programs, src/textlibs/gate-build.sh,
+#            for the app's own check); known.txt is added by src/textlibs/verify.sh when the identity gate passes
 # The libraries keep Valve's install names and dependency names (@loader_path/<leaf>, @rpath/libfontconfig.dylib):
 # placed in a folder before the game's bin/osx64 in DYLD_LIBRARY_PATH, they are found by leaf name before the game's
 # own, find each other there and the game's GLib in bin/osx64.
@@ -305,6 +305,10 @@ for lib in $OURS; do echo "$lib"; done > "$O/libraries.txt"
     done
 } | sed -e "s|$ROOT/||g" > "$O/build.txt"
 
+# the identity gate's test programs (src/textlibs/gate-build.sh), which the app carries for its own check after a Dota
+# update (Contents/Helpers/textlibs-gate, with src/textlibs/gate.sh); not part of the set below
+step "gate programs"
+"$HERE/gate-build.sh" "$O/gate" || fail "the gate's test programs"
 rm -rf "$V/out"; mv "$O" "$V/out"
 rm -rf "$V/src/glib-$GLIB_VERSION"
 step "done"

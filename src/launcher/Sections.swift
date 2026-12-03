@@ -55,7 +55,7 @@ class WindowFeature: NSObject {
 enum WindowRows {
     private(set) static var groups: [RowGroup] = []
     /// The window's width.
-    static let width: CGFloat = 560
+    static let width: CGFloat = 640 // 560 until 2026-12-02 (item 12: a switch, its label and a button on one line)
 
     /// Adds a group of rows. `build` runs once, when the window is built; each view it returns is one row
     /// (its frame height is the row's height, its width should be `context.width`).
@@ -109,7 +109,6 @@ final class SectionsPanel: FlippedView {
     let remember: Bool // save open / closed (not in the inert preview)
     private(set) var sections: [Fold] = []
     var onResize: () -> Void = {}
-    private let separator = NSBox()
 
     var column: CGFloat { (frame.width - 2 * SectionsPanel.left - SectionsPanel.gutter) / 2 }
     var full: CGFloat { frame.width - 2 * SectionsPanel.left }
@@ -118,8 +117,6 @@ final class SectionsPanel: FlippedView {
         self.launcher = launcher
         self.remember = remember
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
-        separator.boxType = .separator
-        addSubview(separator)
         for id in WindowSection.allCases {
             let groups = WindowRows.visible(in: id)
             guard !groups.isEmpty else { continue }
@@ -170,10 +167,10 @@ final class SectionsPanel: FlippedView {
         return groups.isEmpty ? top : y + 4
     }
 
-    /// Positions the rows and sets the panel's height: a separator, then one 28-point row per section with
-    /// its body under it when open.
+    /// Positions the rows and sets the panel's height: one 28-point row per section with its body under it when open.
+    /// The line above the sections is the window's (main.swift, layoutWindow: scrollTopLine), outside the scroll area:
+    /// until 2026-12-02 it was this panel's first point row, the scroll area's clipped edge, and it blinked there.
     private func arrange() {
-        separator.frame = NSRect(x: SectionsPanel.left, y: 0, width: full, height: 1)
         var y: CGFloat = 8
         let left = SectionsPanel.left
         for fold in sections {
@@ -199,6 +196,10 @@ final class SectionsPanel: FlippedView {
 
 // MARK: - Building blocks for rows
 
+/// A status dot's colour (the window's status rows and the experimental rows' status lines): true green, false orange,
+/// nil grey.
+func statusColor(_ ok: Bool?) -> NSColor { ok == nil ? .tertiaryLabelColor : (ok! ? .systemGreen : .systemOrange) }
+
 class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
@@ -209,6 +210,101 @@ func rowCheckbox(_ title: String, tip: String? = nil, width: CGFloat) -> Control
     box.frame = NSRect(x: 0, y: 0, width: width, height: 20)
     box.toolTip = tip
     return ControlRow(box, height: 24, width: width)
+}
+
+/// A switch row (26 points): the switch, then its label (clicking the label flips it too). The switch is `row.control`;
+/// `row.onChange` runs after each flip. The experimental options use it since 2026-12-02 (until then checkboxes).
+final class SwitchRow: FlippedView {
+    let control = NSSwitch()
+    let label: NSTextField
+    var onChange: (NSSwitch) -> Void = { _ in }
+    init(_ title: String, tip: String?, width: CGFloat) {
+        label = NSTextField(labelWithString: title)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 26))
+        control.controlSize = .small
+        control.sizeToFit()
+        control.frame.origin = NSPoint(x: 2, y: (24 - control.frame.height) / 2)
+        control.target = self
+        control.action = #selector(flipped(_:))
+        control.toolTip = tip
+        label.toolTip = tip
+        label.sizeToFit()
+        label.frame.origin = NSPoint(x: control.frame.maxX + 8, y: (24 - label.frame.height) / 2)
+        label.frame.size.width = min(label.frame.width, width - label.frame.minX - 30)
+        for v in [control, label] as [NSView] { addSubview(v) }
+        control.setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    var isOn: Bool {
+        get { control.state == .on }
+        set { control.state = newValue ? .on : .off }
+    }
+    var isEnabled: Bool {
+        get { control.isEnabled }
+        set { control.isEnabled = newValue; label.textColor = newValue ? .labelColor : .disabledControlTextColor }
+    }
+    @objc private func flipped(_ sender: NSSwitch) { onChange(sender) }
+    override func mouseDown(with event: NSEvent) { // a click on the label flips the switch, as a checkbox's title does
+        guard control.isEnabled, label.frame.contains(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
+        control.state = control.state == .on ? .off : .on
+        onChange(control)
+    }
+}
+
+func rowSwitch(_ title: String, tip: String? = nil, width: CGFloat) -> SwitchRow { SwitchRow(title, tip: tip, width: width) }
+
+/// A push button at the right end of a switch's line (since 2026-12-02: the experimental rows' actions sit next to their
+/// switch, item 12); the label is shortened so it never runs under the button. Returns the button.
+@discardableResult
+func rowAddTrailingButton(to row: SwitchRow, title: String, minWidth: CGFloat = 0, action: @escaping (NSButton) -> Void) -> NSButton {
+    let button = NSButton(title: title, target: nil, action: nil)
+    button.bezelStyle = .rounded
+    button.sizeToFit()
+    let width = max(button.frame.width + 8, minWidth)
+    // the bezel ends where the Shaders buttons' does (rowButtons)
+    alignButton(button, x: row.frame.width - (textColumnLeft - SectionsPanel.left) - width, y: -4, width: width)
+    button.onAction(action)
+    row.addSubview(button)
+    row.label.frame.size.width = min(row.label.frame.width, button.frame.minX - row.label.frame.minX - 34) // room for a "?"
+    return button
+}
+
+/// The "?" help button after a switch's label (as rowAddHelpButton for a checkbox).
+func rowAddHelpButton(to row: SwitchRow, tip: String, action: @escaping (NSButton) -> Void) {
+    let help = NSButton(title: "", target: nil, action: nil)
+    help.bezelStyle = .helpButton
+    help.controlSize = .small
+    help.sizeToFit()
+    help.frame.origin = NSPoint(x: row.label.frame.maxX + 6, y: row.label.frame.midY - help.frame.height / 2)
+    help.toolTip = tip
+    help.setAccessibilityLabel(tip)
+    help.onAction(action)
+    row.addSubview(help)
+}
+
+/// A status line with a dot before it (`lines` lines of small text), as the window's status rows: `setStatus` sets the
+/// text and the dot's colour (statusColor: green, orange, grey).
+final class StatusNoteRow: FlippedView {
+    let dot = NSTextField(labelWithString: "\u{25CF}")
+    let text: NSTextField
+    init(lines: Int, width: CGFloat) {
+        text = NSTextField(wrappingLabelWithString: "")
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: CGFloat(16 * lines + 2)))
+        dot.font = .systemFont(ofSize: 11)
+        dot.frame = NSRect(x: 0, y: 0, width: 14, height: 16)
+        text.font = .systemFont(ofSize: 11)
+        text.textColor = .secondaryLabelColor
+        text.maximumNumberOfLines = lines
+        text.lineBreakMode = .byWordWrapping
+        text.frame = NSRect(x: 16, y: 0, width: width - 16, height: CGFloat(16 * lines))
+        for v in [dot, text] { addSubview(v) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func setStatus(_ value: String, ok: Bool?) {
+        text.stringValue = value
+        text.toolTip = value
+        dot.textColor = statusColor(ok)
+    }
 }
 
 /// A round "?" button right after a checkbox's title (the standard help button), for steps that would otherwise need a
@@ -326,15 +422,19 @@ func copyLine(_ text: String, width: CGFloat = 420) -> NSView {
     return view
 }
 
-func showHelp(_ help: HelpText, on window: NSWindow?) {
+/// With `help.laterTitle` the sheet has two answers: `done` runs after the first button (e.g. "Done, it's set"), the
+/// second only closes it.
+func showHelp(_ help: HelpText, on window: NSWindow?, done: (() -> Void)? = nil) {
     let alert = NSAlert()
     alert.alertStyle = .informational
     alert.messageText = help.title
     alert.informativeText = help.body
-    alert.addButton(withTitle: "OK")
-    if let title = help.linkTitle, help.linkURL != nil { alert.addButton(withTitle: title) }
+    alert.addButton(withTitle: help.okTitle)
+    if let later = help.laterTitle { alert.addButton(withTitle: later) }
+    else if let title = help.linkTitle, help.linkURL != nil { alert.addButton(withTitle: title) }
     if let text = help.copyText { alert.accessoryView = copyLine(text) }
     let answered: (NSApplication.ModalResponse) -> Void = { response in
+        if help.laterTitle != nil { if response == .alertFirstButtonReturn { done?() }; return }
         guard response == .alertSecondButtonReturn, let link = help.linkURL, let url = URL(string: link) else { return }
         NSWorkspace.shared.open(url)
     }
@@ -343,6 +443,18 @@ func showHelp(_ help: HelpText, on window: NSWindow?) {
     if let window = window, !window.isVisible || window.isMiniaturized || NSApp.isHidden { bringToFront(window) }
     if let window = window, window.attachedSheet == nil { alert.beginSheetModal(for: window, completionHandler: answered) }
     else { answered(alert.runModal()) }
+}
+
+/// Steam's launch option's steps (Help.swift, launchOptionGuide), shared by the KosmicKrisp, text libraries and launch
+/// settings rows: "Done, it's set" records the user's word (launchOptionConfirmedKey; not in the preview) and the rows
+/// draw again.
+func showLaunchOptionGuide(on window: NSWindow?) {
+    showHelp(launchOptionGuide(executable: appExecutablePath, state: SteamLaunchOption.state()), on: window) {
+        guard !previewMode else { return }
+        UserDefaults.standard.set(true, forKey: launchOptionConfirmedKey)
+        log("launch option: the user says it is set")
+        NotificationCenter.default.post(name: .launcherRefreshed, object: nil)
+    }
 }
 
 /// A confirmation of a row's as a sheet on the window (the text and its condition in Help.swift, `ConfirmText`): the
@@ -360,6 +472,45 @@ func showConfirm(_ text: ConfirmText, on window: NSWindow?, confirmed: @escaping
     if !window.isVisible || window.isMiniaturized || NSApp.isHidden { bringToFront(window) }
     if let sheet = window.attachedSheet { window.endSheet(sheet) }
     alert.beginSheetModal(for: window) { response in if response == .alertSecondButtonReturn { confirmed() } }
+}
+
+/// A confirmation with a third answer (`text.alternative`, e.g. Remove the shader caches with the game's own file kept):
+/// the cancel button first (the default), the alternative second, the destructive `confirm` third. `chosen` gets 1 for
+/// `confirm` and 2 for the alternative; nothing for cancel. Without an alternative it is showConfirm.
+func showChoice(_ text: ConfirmText, on window: NSWindow?, chosen: @escaping (Int) -> Void) {
+    guard let alternative = text.alternative else { showConfirm(text, on: window) { chosen(1) }; return }
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = text.title
+    alert.informativeText = text.body
+    alert.addButton(withTitle: text.cancel)
+    alert.addButton(withTitle: alternative)
+    alert.addButton(withTitle: text.confirm).hasDestructiveAction = true
+    let answered: (NSApplication.ModalResponse) -> Void = { response in
+        if response == .alertThirdButtonReturn { chosen(1) } else if response == .alertSecondButtonReturn { chosen(2) }
+    }
+    guard let window = window else { answered(alert.runModal()); return }
+    if !window.isVisible || window.isMiniaturized || NSApp.isHidden { bringToFront(window) }
+    if let sheet = window.attachedSheet { window.endSheet(sheet) }
+    alert.beginSheetModal(for: window, completionHandler: answered)
+}
+
+/// Two short status lines side by side under a row of two buttons (each under its button), `lines` lines each.
+func rowTwoNotes(lines: Int, width: CGFloat) -> (row: FlippedView, left: NSTextField, right: NSTextField) {
+    let gap: CGFloat = 8, inText = textColumnLeft - SectionsPanel.left
+    let half = (width - 2 * inText - gap) / 2
+    let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: CGFloat(16 * lines + 2)))
+    func field(_ x: CGFloat) -> NSTextField {
+        let f = NSTextField(wrappingLabelWithString: "")
+        f.font = .systemFont(ofSize: 11)
+        f.textColor = .secondaryLabelColor
+        f.maximumNumberOfLines = lines
+        f.lineBreakMode = .byWordWrapping
+        f.frame = NSRect(x: x, y: 0, width: half + inText, height: CGFloat(16 * lines))
+        row.addSubview(f)
+        return f
+    }
+    return (row, field(0), field(inText + half + gap - inText))
 }
 
 /// A row holding one main control (`control`), for builders that wire it after creating the row.

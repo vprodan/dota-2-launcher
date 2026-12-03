@@ -41,6 +41,21 @@ Template:
 
 One line per entry, in the log's order (newest first); the date heads each group.
 
+- **2026-12-03**
+  - [KosmicKrisp's shaders and its pass overlap on Dota 7004…](#2026-12-03---kosmickrisps-shaders-and-its-pass-overlap-on-dota-7004-the-mesa-caches-msl-texts-two-shader-switches-gpu-traces-experiment-driver-steam-in-offline-mode--insecure-3-rotated-rounds---no-gain-the-shaders-are-not-slower-the-render-pass-barriers-serialize-the-passes-but-without-them-the-frame-does-not-get-faster)
+  - [KosmicKrisp's GPU side on Dota 7004: render scale, GPU state, per-pass GPU time and barriers…](#2026-12-03---kosmickrisps-gpu-side-on-dota-7004-render-scale-gpu-state-per-pass-gpu-time-and-barriers-experiment-driver-steam-in-offline-mode--insecure-interleaved-rounds---no-gain-kosmickrisp-is-gpu-bound-at-these-settings-barriers-and-memory-placement-are-not-why)
+  - [Where KosmicKrisp's game threads wait on Dota 7004, and the commands encoded on the driver's own thread…](#2026-12-03---where-kosmickrisps-game-threads-wait-on-dota-7004-and-the-commands-encoded-on-the-drivers-own-thread-a-timing-shim-a-wait-probe-and-an-experiment-driver-steam-in-offline-mode--insecure-3-interleaved-pairs-per-comparison---no-gain-on-the-average-recording-is-not-the-gap-deferred-recording-steadies-the-worst-frames)
+  - [Where KosmicKrisp's 0.76 ms goes on Dota 7004, and r_low_latency 0 against it…](#2026-12-03---where-kosmickrisps-076-ms-goes-on-dota-7004-and-r_low_latency-0-against-it-the-engines-profile-of-the-series-before-steam-in-offline-mode--insecure-3-rotated-rounds-of-4---no-difference-r_low_latency-changes-neither-driver-nor-the-present-wait)
+  - [KosmicKrisp's gap on Dota 7004 with and without the app's text libraries…](#2026-12-03---kosmickrisps-gap-on-dota-7004-with-and-without-the-apps-text-libraries-steam-in-offline-mode--insecure-1-warm-up-and-4-rotated-rounds-of-4---not-the-cause-the-gap-is-the-same-without-them-they-raise-both-drivers-1-low-by-about-2-fps)
+  - [KosmicKrisp's drop on Dota 7004: yesterday's driver, the swizzle fix and today's driver side by side…](#2026-12-03---kosmickrisps-drop-on-dota-7004-yesterdays-driver-the-swizzle-fix-and-todays-driver-side-by-side-steam-in-offline-mode--insecure-1-warm-up-and-4-rotated-rounds-of-3---no-difference-the-drop-does-not-come-from-the-driver-changes-of-2026-12-02)
+  - [KosmicKrisp against MoltenVK on Dota build 7004 through the app's start path…](#2026-12-03---kosmickrisp-against-moltenvk-on-dota-build-7004-through-the-apps-start-path-steam-in-offline-mode--insecure-1-warm-up-and-4-interleaved-pairs---worse-about-7-slower-1-low-33-38-against-41-45-fps)
+  - [KosmicKrisp's present path and the Metal HUD timed frame by frame…](#2026-12-03---kosmickrisps-present-path-and-the-metal-hud-timed-frame-by-frame-experiment-driver-steam-in-offline-mode--insecure-1-warm-up-and-18-interleaved-timedemo-runs---rejected-the-present-path-is-not-the-cause-of-the-stutters-the-hud-costs-about-1-fps)
+  - [Third real Dota update (6999 -> 7004): the app's checks after it…](#2026-12-03---third-real-dota-update-6999---7004-the-apps-checks-after-it-launcherlog-the-text-libraries-gate-no-game-run---works-full-shader-rebuild-6-min-kosmickrisp-cache-6-min-the-text-libraries-pass-the-gate-again)
+- **2026-12-02**
+  - [The Metal HUD on KosmicKrisp: the present waited on the GPU in an otherwise empty command buffer…](#2026-12-02---the-metal-hud-on-kosmickrisp-the-present-waited-on-the-gpu-in-an-otherwise-empty-command-buffer-steam-in-offline-mode--insecure-4-menu-starts-with-screenshots-4-interleaved-timedemo-pairs---fixed-in-patch-0019-no-speed-loss-the-steam-overlay-kept)
+  - [The missing heroes on KosmicKrisp traced: an out-of-range alpha swizzle on the game's BC1 views…](#2026-12-02---the-missing-heroes-on-kosmickrisp-traced-an-out-of-range-alpha-swizzle-on-the-games-bc1-views-debug-driver-build-steam-in-offline-mode--insecure-10-menu-starts-3-interleaved-timedemo-pairs---fixed-in-the-driver-patch-0021-no-speed-loss)
+  - [Heroes partly not drawn on KosmicKrisp in the main menu background…](#2026-12-02---heroes-partly-not-drawn-on-kosmickrisp-in-the-main-menu-background-steam-in-offline-mode--insecure-6-menu-starts-with-screenshots---found-a-kosmickrisp-fault-not-ours-cause-open)
+  - [Launch switches of the app's Launch settings checked again on build 6999…](#2026-12-02---launch-switches-of-the-apps-launch-settings-checked-again-on-build-6999-library-read-no-game-run---found--novid--threads--prewarm_panorama--console-not-found--prewarm-map_enable_background_maps)
 - **2026-12-01**
   - [Fonts derived from the game's style files for the pre-warm, "Prepare fonts"…](#2026-12-01---fonts-derived-from-the-games-style-files-for-the-pre-warm-prepare-fonts-real-install-through-the-app-steam-offline-blast-and-fresh-3-cycles-of-3-states---better-on-a-first-run-the-text-frames-18-to-13-14-ms-without-a-learned-list)
   - [Frame Boundary read: the main thread waiting for the render side, and a contended sampler cache lock…](#2026-12-01---frame-boundary-read-the-main-thread-waiting-for-the-render-side-and-a-contended-sampler-cache-lock-clone-through-steam-offline-blast---explained-no-stock-lever-a-test-only-lock-replacement-gains-22-average)
@@ -229,6 +244,494 @@ One line per entry, in the log's order (newest first); the date heads each group
   - [Baseline facts (read 2026-11-20)](#baseline-facts-read-2026-11-20)
 
 <!-- contents: end -->
+
+## 2026-12-03 - KosmicKrisp's shaders and its pass overlap on Dota 7004 (the Mesa cache's MSL texts, two shader switches, GPU traces; experiment driver, Steam in Offline Mode, -insecure, 3 rotated rounds) - NO GAIN: the shaders are not slower; the render-pass barriers serialize the passes, but without them the frame does not get faster
+
+Hypothesis: KosmicKrisp's generated Metal shaders cost more GPU time than MoltenVK's (FINDINGS 2026-12-03, "KosmicKrisp's
+GPU side...": open), or something the driver adds to them does.
+
+Scenario / settings / build: as the entry below (Dota 7004, the owner's settings, the app's start path, warm caches,
+launcher closed); experiment driver `build-bar-x86` with one more switch: `MESA_KK_DISABLE_WORKAROUNDS=21` leaves out
+`msl_disable_triangle_merge` (test only, keyed into the Mesa cache like the driver's own workaround bits).
+
+Results:
+- The shaders (11,808 MSL texts read out of the app's Mesa cache, `shaders/fozdump.py`): fast math is the default;
+  8% of the ALU lines are in `safe` or `relaxed` pragma blocks (comparisons, KK_WORKAROUND_14, and min/max/saturate
+  that keep signed zeros). 5,996 of 6,042 fragment shaders read `[[barycentric_coord]]`: the driver's
+  `msl_disable_triangle_merge` (Vulkan-Portability issue 54, every fragment shader that needs quad helpers) makes
+  the colour output depend on it so that Metal does not merge triangles. Buffers and textures are read through the
+  descriptor buffer (two dependent loads per descriptor). Of the active workarounds on this Mac (macOS 27, M4 Pro),
+  13 only applies to robust, over-reading indexed draws.
+- Two switches, one fill run each, then 3 rotated rounds (avg FPS / 1% low): shipped 71.96, 73.44 / 41.7, 41.2 (its
+  first round recompiled after the fill runs, 62.7 with 47 hitches, not counted); triangle merging left on 73.68,
+  73.70, 74.01 / 41.3, 42.1, 42.3; KK_WORKAROUND_14 off 73.29, 73.20, 72.76 / 40.2, 40.9, 40.7. Within the shipped
+  driver's 73.5-74.1 of the entry below: no difference.
+- GPU limiter counters cannot be read from the command line: Instruments' Metal GPU Counters instrument records only
+  "RT Unit Active" without a template made in its window, Metal Performance Overview has none, and Xcode has no
+  command-line replayer for a frame capture.
+- The pass overlap (the GPU traces of the entry below and one more, `gpu/vtxlone.py`): a vertex interval that starts
+  while the GPU is idle waits for everything before it. KosmicKrisp 60,196 of 68,947 per run (about 220 per frame),
+  1.45 ms of vertex work per frame under no fragment work; MoltenVK 34,790 of 77,913, 0.50 ms. With no queue barrier
+  in render encoders (`MESA_KK_BARRIER_NOVTX=3`, a bound, not correct) 32,486 of 82,615, 0.79 ms, and the GPU busy on
+  any channel 12.17 ms per frame against 13.28 shipped and 12.36 on MoltenVK; fragment 11.20 ms. The traced frame
+  stays as long (19.9 against 20.1 ms shipped; MoltenVK 17.8) and the GPU idles 7.7 ms per frame instead of 6.8. In
+  the untraced series of the entry below the same switch gave +1% with the GPU still active 93.7-94.2%.
+
+Meaning: the shaders are not where the gap is. Their fragment work takes the same GPU time as MoltenVK's, and neither
+switch on them moves the frame rate. The render-pass barriers do serialize the passes (this corrects "not the barriers
+this driver emits" in the entry below), but Metal 4's barriers name stages only, not resources, so a correct driver
+cannot drop them the way MoltenVK's resource tracking on Metal 3 does. Even the incorrect bound that drops them all
+brings the GPU's busy time to MoltenVK's and the frame rate up by only 1%. The rest of the gap is then outside the GPU
+work: the main thread's extra game work and the present wait of the entries below.
+Verdict: NO GAIN; nothing changed in the app or the driver. KosmicKrisp stays off by default. Closing the gap needs
+both less serial GPU work (narrower barriers, which Metal 4 cannot express per resource) and the main thread's extra
+time on KosmicKrisp, which is still unexplained.
+Limits: one trace per variant, and the trace slows both drivers; 3 rounds per switch; GPU busy time and IOReport
+activity measure different things (94% active against 12.17 of 19.9 ms busy in the trace).
+Data: `.local/results/kosmickrisp/shaders/` (texts, `fozdump.py`), `bar/shader-series.sh`, `bar/shader-series.out`,
+`gpu/bz.trace`, `gpu/vtxlone.py`, `gpu/bmst.sh`, `gpu/ck1.trace`, `gpu/ck2.trace`; runs `bench-bar-fill-*`, `bench-bar-sh-*`,
+`bench-ab7004-mst-ck*`, `bench-bar-mst-bz-*`.
+
+## 2026-12-03 - KosmicKrisp's GPU side on Dota 7004: render scale, GPU state, per-pass GPU time and barriers (experiment driver, Steam in Offline Mode, -insecure, interleaved rounds) - NO GAIN: KosmicKrisp is GPU-bound at these settings; barriers and memory placement are not why
+
+Hypothesis: KosmicKrisp's remaining ~7% (FINDINGS 2026-12-03, entries below) is GPU time, and the driver's Metal 4
+barriers or its memory placement make the GPU do the same work less in parallel than MoltenVK.
+
+Scenario / settings / build: Dota 7004, the owner's settings (2560x1440, FSR, render scale 1.0, `r_low_latency` 1),
+the app's start path (`game-launch`, text libraries, `-threads 8`, deferred recording on), warm caches, each driver
+with its own Apple Metal folder; launcher closed. Experiment driver `build-bar-x86` = the app's driver tree plus
+switches, one build and one Mesa cache per comparison (`.local/results/kosmickrisp/mesa-bar`, `bar/series.sh`).
+
+Results (avg FPS / 1% low):
+- Render scale (2 interleaved rounds, the installed driver): at 1.0 KosmicKrisp 71.0, 73.8 / 35.2, 40.4 against
+  MoltenVK 78.5, 79.0 / 40.6, 45.0; at 0.5 KosmicKrisp 78.6, 78.7 / 47.5, 47.2 against 81.2, 81.1 / 46.3, 45.1. At
+  half the 3D pixels the gap is 3% and KosmicKrisp's 1% low is the higher one.
+- GPU performance state (IOReport residency, a test tool `gpufreq`, 10 s of the fight window, 2 runs each):
+  KosmicKrisp active 95.0-96.6% (top state 94-96%), MoltenVK 89.3-89.6% (top state 77-82%, the rest idle or lower).
+  KosmicKrisp keeps the GPU busy; MoltenVK leaves it slack.
+- Per-pass GPU time (Instruments, GPU instrument only, one run each; the full Metal System Trace template asserts in
+  Instruments' residency-set modeler on KosmicKrisp): per frame, fragment 11.67 against 11.66 ms, vertex 1.87
+  against 1.75, compute 0.16 against 0.37; busy on any channel 13.28 against 12.36 ms: the same work, less of it
+  overlapping (MoltenVK also runs fragment work of two passes at once, 3.9 ms per frame nested; KosmicKrisp 0.04).
+  The window server's GPU work is under 0.1 ms per frame on both. Traced runs ran at 50-62 FPS.
+- Barrier census (counts per run): the game's barriers are image barriers from colour output to all shader stages
+  (76,498) and back (57,761), and transfer to and from shaders (27,553 and 26,195); none uses TOP_OF_PIPE or
+  BOTTOM_OF_PIPE. The driver merges pending barriers into one stage cross product, and only compute dispatches clear
+  its execution-chain state, so most barriers at render pass starts wait on all stages.
+- Barrier switches, 3 rotated rounds each against the shipped behaviour (73.5-74.1): pending barriers kept as their
+  pairs 73.6-74.1; plus the vertex stage freed for colour-output barriers 73.7-74.0; chain state cleared by draws
+  73.6-74.3, with the pairs 73.4-73.8; the vertex stage never waits at a render pass start (not correct, a bound)
+  73.8-74.0 against 73.5-74.2; no queue barrier in render encoders at all (a bound) 74.4, 74.8 against 73.6, 73.8;
+  no barrier at all: VK_ERROR_DEVICE_LOST in the warm-up (the game stopped on its error box).
+- Memory placement: a texture probe shows KosmicKrisp makes every texture in shared storage in placement heaps
+  (16 KB sparse page size), MoltenVK in private storage. A Metal test (200 full-screen passes 2560x1440, noisy
+  content) gives the same GPU time for private, shared, heap, shared heap with sparse pages and private heap:
+  0.21 ms per pass RGBA16F, 0.11 RGBA8. A device-local-only memory type in the driver made the game's allocator
+  fail (crash, then a fatal "out of video and system memory"); not pursued.
+
+Meaning: at the owner's settings KosmicKrisp is limited by the GPU and MoltenVK almost is, so every extra GPU
+millisecond shows; lower render scale removes the gap. The driver's barriers cost at most about 1% (all render-pass
+queue barriers removed), storage mode and heaps nothing measurable. Why the same per-pass work overlaps less on the
+GPU stays open (not the barriers this driver emits; corrected by the entry above: the render-pass barriers do serialize the passes; candidates: Metal 4 command buffer and encoder boundaries, how
+the GPU schedules passes from separate commits). Not reached: the generated shaders at full load (Instruments'
+shader profiler gave no samples from the command line).
+Verdict: NO GAIN; nothing changed in the app or the driver. The switches stay in the experiment tree only.
+Limits: one trace per driver; 2-3 rounds per comparison; the trace slows both drivers.
+Data: `.local/results/kosmickrisp/ab7004/scale.out`, `gpufreq/`, `gpu/` (traces, `gpuint.py`, `other.py`),
+`bar/` (series outputs, censuses), `texprobe/` (probe, `bw/bw.swift`); runs `bench-ab7004-sc-*`, `bench-bar-*`.
+
+## 2026-12-03 - Where KosmicKrisp's game threads wait on Dota 7004, and the commands encoded on the driver's own thread (a timing shim, a wait probe and an experiment driver; Steam in Offline Mode, -insecure, 3 interleaved pairs per comparison) - NO GAIN ON THE AVERAGE: recording is not the gap; deferred recording steadies the worst frames
+Question: where do KosmicKrisp's game threads lose the 0.8 ms per frame against MoltenVK on 7004 (entries below), and
+does moving the driver's command encoding off them close it (the lead "recording on the driver's own threads" of the
+entry below)?
+
+Method: the app's start path (game-launch, the app's text libraries, `-threads 8`), Metal HUD off, the owner's
+settings, the fight window, each run with its driver's Apple Metal folder, the launcher app closed. Three test-only
+pieces, none in the app (`.local/results/kosmickrisp/timing/`, `async/`):
+- A timing shim (`shim-timing.c`, the app's shim plus a 32-byte record per call of 14 Vulkan functions: acquire,
+  present, submit, fence and semaphore waits, fence status, begin/end of command buffers; `KKT_MVK=1` forwards to
+  Valve's MoltenVK, copied under another file name, because a fallback of the same leaf name resolves to the shim
+  itself). Per frame over the last 1,300 presents; recording spans = begin to end of each command buffer per thread.
+- A wait probe (`waitprobe.c`, interposed through game-launch's `STEAM_DYLD_INSERT_LIBRARIES`, because bash strips
+  `DYLD_*`): the main thread's `sched_yield`, `pthread_yield_np`, `__libcpp_atomic_wait`, condition waits, each timed,
+  with the call stack of every wait over 1 ms. Neither changes the frame rate (K 73.2-73.8, M 78.6-79.0, as in the
+  entries below).
+- An experiment driver (`build-async-x86`, the shipped tree plus `MESA_KK_ASYNC_SUBMIT=1`, 3 files): submissions and
+  presents go to one driver thread per queue, which replays the deferred command buffers (the driver's existing
+  `MESA_KK_DEFER_RECORD` path), commits and presents in order. The submitting thread only queues them. Wait-idle and
+  swapchain creation and destruction wait for the thread; acquire keeps at most one present queued. The present's
+  semaphores are waited by a submission queued ahead of it, and its `pNext` (present IDs, present fences, present
+  modes) is copied. A first version dropped `pNext`: the game's `CSwapChainBase::QueuePresentAndWait()` looped
+  "without a present event" 651 times, a GPU wait failed with `VK_ERROR_DEVICE_LOST` after 3 min, and the game hung
+  on a black screen with its error box (the owner saw it after Command-Tab). Fixed; checked by a screenshot of
+  the replay.
+
+Results (K KosmicKrisp, M MoltenVK, D K with `MESA_KK_DEFER_RECORD=1`, A/S the experiment driver with/without
+async, all 3 runs each unless said):
+- **Recording costs KosmicKrisp twice MoltenVK's time on the game's threads.** Spans per frame, summed over threads:
+  K 10.25-10.54 ms, M 4.66-4.79. Render thread K 2.40-2.51 against M 1.00-1.03; each of the 5 job workers about 1.5
+  against 0.75; the main thread's one command buffer 0.21-0.23 against 0.016. KosmicKrisp's render thread also
+  spends about 0.4 ms per frame in submit, end and begin of command buffers, and fence status.
+  Its fence wait (for the GPU) is 1.79-1.85 against 2.72-2.85 ms: it has about 1 ms less slack.
+- **Deferral moves it, and the frame does not change.** D: spans 4.03-4.36 ms per frame (below MoltenVK), main
+  thread 0.023 ms, the work moved into submit on the render thread (5.74-5.76 ms per frame), its fence wait 1.05-1.11
+  ms. D 73.40, 73.38, 73.67 FPS against K 73.59, 73.15, 73.19 (interleaved pairs). The engine profile (D against K and
+  M) shows the cost shifting between phases. Client Rendering is 0.68 ms lower, below MoltenVK's. ClientSimulateTick
+  is 0.92 ms higher, Client Physics +47% against MoltenVK. WaitForPresent stays +0.37 against MoltenVK. FrameTotal
+  is 12.26 against 12.30 ms.
+- **Where the main thread waits** (wait probe, K/M/D runs `bench-kkp-*`): waits in all 0.78-0.84 ms per frame on K,
+  0.37-0.48 on M, 0.75-0.81 on D. Waits over 1 ms: 0.25 per frame on K (one frame in four), 0.05 on M. By call stack
+  (strings in Valve's stripped `librendersystemvulkan.dylib`):
+  1. `WaitOnPresent` (renderdevicebase.cpp, a timed condition wait at +0x12872): K 0.41 ms per frame (0.11 waits over
+     1 ms), M 0.12 (0.045).
+  2. `CThreadRWLock_FastRead::HaveWriteLock_BlockReadsNow` (+0x3a989, +0x311a0): the main thread waits for readers to
+     leave a lock. K 0.21 ms per frame, M about 0.
+  The rest of the gap (about 0.4 ms) is the main thread's own CPU work.
+- **The driver thread** (A/S, one build, one Mesa cache, 1 uncounted cold run first):
+  | Variant | avg FPS | 1% low | 0.1% low | worst frame, ms |
+  |---|---|---|---|---|
+  | A (async) | 71.76 / 72.81 / 73.37 | 36.20 / 41.01 / 40.40 | 30.13 / 31.43 / 34.56 | 33.19 / 31.82 / 28.94 |
+  | S (shipped) | 72.99 / 73.29 / 73.54 | 33.72 / 37.57 / 36.50 | 16.23 / 29.08 / 25.42 | 61.61 / 34.38 / 39.34 |
+
+  With A the render thread has MoltenVK's slack: fence wait 2.46-2.84 ms per frame. The main thread's waits
+  stay as they were: 0.70-0.83 ms, 0.22-0.24 over 1 ms per frame, the same two call sites. Fence-status calls are the
+  same on both drivers, 17-19 per frame.
+- **Deferral steadies the frames, with or without the thread.** D against K: 1% low 40.48, 40.51, 38.85 against
+  35.26, 37.04, 38.35; 0.1% low 35.75, 33.58, 30.93 against 18.40, 24.16, 27.88; worst frame 27.97, 29.78, 32.34
+  against 54.36, 41.40, 35.87 ms. A against S shows the same (table). MoltenVK has 1% low 44.3-45.5 and worst frames
+  25.8-28.7 ms (`bench-kkt-m*`, `bench-kkp-pm*`).
+
+Meaning: KosmicKrisp's slower recording is real, but it is not what sets the frame. Removing it from every game
+thread leaves the average where it was, because the main thread's `WaitOnPresent` and its own longer work do not
+depend on the render thread's load. What `WaitOnPresent` waits for is not identified. It is not the render thread's
+work, and the fence-status polling is the same on both drivers; the GPU finishing the frame later is the open
+candidate (22% more GPU time per frame was measured on 2026-11-29). Deferred recording is the one change here that
+the frames feel: in all 6 pairs a lower worst frame (by 7-48%) and a higher 1% and 0.1% low. It is already in
+the shipped driver behind `MESA_KK_DEFER_RECORD=1`.
+Verdict: NO GAIN ON THE AVERAGE from the driver thread (not kept; the experiment driver stays in `.local/`).
+Deferred recording: a CANDIDATE for KosmicKrisp's start path (lower worst frames and higher lows in 6 of 6 pairs, average
+unchanged). Owner's decision the same day: KEPT, set by the app's shim (`shim.c`). Checked in the installed app: through
+its launch-option start (`Dota2Launcher --quiet <game>/dota.sh`, Steam's overlay library in the game, `bench-dr-app-*`)
+73.53 FPS, 1% low 39.50, 0.1% low 33.46, worst frame 29.89 ms (the owner's Metal HUD on); the overlay opens on
+Shift+Tab over the replay (`bench-dr-app-key-*`; its frames of 170-280 ms at ticks 97609-97668 are the overlay opening
+inside the window); a sample shows the draws encoded inside `vkQueueSubmit` (`vk_cmd_queue_execute`). Started by Steam
+itself in Offline Mode to the main menu: KosmicKrisp, Direct present, Game Mode on, the picture correct, the deferred
+replay in the sample; `video.txt` and MoltenVK's `shaders.cache.blob` unchanged after the quit. The KosmicKrisp cache's
+key (driver, macOS, list) does not include the shim, so it stays valid.
+Closing the average gap needs the GPU side (per-pass GPU times, generated shaders) or what the game's present wait
+waits for.
+Limits: one window, the owner's settings, 3 runs per cell; the async thread's lag is not measured; the wait probe
+sees only the main thread; the engine's present wait is named from strings, not traced to the event it waits on.
+Data: runs `bench-kkt-*`, `bench-kkp-*`, `bench-kka-*`; `.local/results/kosmickrisp/timing/` (shim-timing.c,
+waitprobe.c, summary.py, spans.py, waits.py, stacks.py, series.sh, defer.sh, probe.sh) and `async/` (series.sh,
+the build `build-async-x86` from `mesa-async`).
+
+## 2026-12-03 - Where KosmicKrisp's 0.76 ms goes on Dota 7004, and r_low_latency 0 against it (the engine's profile of the series before; Steam in Offline Mode, -insecure, 3 rotated rounds of 4) - NO DIFFERENCE: r_low_latency changes neither driver nor the present wait
+Question: why is KosmicKrisp slower on 7004, and does the owner's `r_low_latency` 1 make its main thread wait for the GPU?
+The engine's own profile (`timedemo_profile.csv`, `experiments/profile-summary.py`, whole playback) of the series
+"...with and without the app's text libraries" (4 + 4 runs with them): FrameTotal 12.30 against 11.55 ms (+0.76,
++6.6%). Present_RenderDevice 0.76 against 0.25 ms (+0.51), of it WaitForPresent 0.42 against 0.12 (+0.30); the game's own
+work longer: Client Simulation +0.33 (ClientSimulateFrame +0.24, HUD +0.17), PanoramaUI +0.22; WaitForRendering -0.19.
+The same driver binary (`build-hud-x86`, variant 0) on build 6999 (entry "The Metal HUD on KosmicKrisp...") against 7004:
+FrameTotal 12.15 against 12.34 ms (+0.19, +1.5%), Present_RenderDevice 0.79 both: most of the gap was there on 6999.
+The game's longer own work matches entry "The rest of KosmicKrisp's gap" (2026-11-30: UI work moves from the job workers
+to the main thread; KosmicKrisp records its commands on the game's render threads, MoltenVK on its own).
+Method (the test): `r_low_latency` 0 written into the owner's `video.txt` (a copy taken first, put back at the end,
+byte-identical afterwards; each run's `usercfg-before/video.txt` shows its value), KosmicKrisp and MoltenVK through the
+app's start path (text libraries, `-threads 8`, HUD off, each driver's Apple Metal folder), 3 rounds of the four, rotated
+(`ab7004/lowlat.sh`). The owner's `video.txt` now has render scale 1.0 (`mat_viewportscale` 1; 0.80 in the earlier
+entries), FSR mode 2, 2560x1440.
+
+| Start | avg FPS | 1% low | worst frame (ms) |
+|---|---|---|---|
+| KosmicKrisp, `r_low_latency` 0 | 73.89, 73.64, 73.37 | 37.6, 36.7, 35.3 | 33.2, 44.8, 56.0 |
+| KosmicKrisp, `r_low_latency` 1 | 73.32, 72.77, 73.78 | 34.9, 36.8, 41.0 | 48.2, 40.8, 28.0 |
+| MoltenVK, `r_low_latency` 0 | 78.62, 78.34, 78.40 | 44.8, 45.1, 44.4 | 27.1, 27.5, 27.0 |
+| MoltenVK, `r_low_latency` 1 | 78.48, 78.26, 78.57 | 44.9, 44.1, 45.1 | 26.5, 27.0, 27.3 |
+
+- Overlapping everywhere. KosmicKrisp's profile: FrameTotal 12.30 against 12.32 ms, WaitForPresent 0.38 (0.32-0.43)
+  against 0.42 (0.38-0.45): the present wait is not the low-latency throttle. Same as 2026-11-29 (before the direct present).
+- Left (not measured): what the present step waits for on KosmicKrisp (a drawable at acquire while earlier frames are
+  still on their way to the screen: the pace log of the entry "KosmicKrisp's present path..." shows 13-18 ms from the
+  present call to the screen; MoltenVK's is not known), and the commands recorded on the game's own threads.
+Verdict: NO DIFFERENCE. No setting closes the gap; what is left is driver work (where the present step waits; recording
+the commands on the driver's own threads as MoltenVK does; faster generated shaders, 22% more GPU time per frame on
+2026-11-29).
+Revert: nothing changed (`video.txt` put back).
+Data: `.local/results/bench-ll7004-*`, `.local/results/kosmickrisp/ab7004/lowlat.out`.
+
+## 2026-12-03 - KosmicKrisp's gap on Dota 7004 with and without the app's text libraries (Steam in Offline Mode, -insecure, 1 warm-up and 4 rotated rounds of 4) - NOT THE CAUSE: the gap is the same without them; they raise both drivers' 1% low by about 2 FPS
+Question: the start has had the app's text libraries since 2026-12-01, after the last series where KosmicKrisp was close
+to MoltenVK (entry "KosmicKrisp's drop on Dota 7004..." below). Do they widen KosmicKrisp's gap?
+Method: KosmicKrisp (k, installed driver, the app's run folder and cache) and MoltenVK (m, the app's caches), each with
+the app's text libraries (t) and with the game's own (g), through `game-launch` (`ab7004/launcher.sh`: shim folder and
+library folder or `-`), `-threads 8`, HUD off, each run with its driver's Apple Metal folder in place; one warm-up (kt),
+then 4 rounds of the four, the order rotated (`ab7004/textlibs.sh`). Checks: the rebuilt Pango's session count in
+`fonts-seen.txt` went 71 -> 80 (the 9 t runs), the shim loaded in the 9 k runs only.
+
+| Start | avg FPS | 1% low | worst frame (ms) | hitches |
+|---|---|---|---|---|
+| KosmicKrisp, text libraries | 73.23, 73.24, 73.51, 73.67 (mean 73.41) | 36.0, 35.8, 38.6, 34.5 | 53.0, 52.8, 34.2, 50.7 | 3, 3, 2, 5 |
+| KosmicKrisp, the game's own | 73.38, 73.25, 73.42, 73.63 (mean 73.42) | 33.3, 33.8, 36.5, 35.3 | 51.5, 46.5, 42.8, 37.4 | 8, 8, 4, 8 |
+| MoltenVK, text libraries | 78.70, 78.85, 78.66, 78.87 (mean 78.77) | 44.8, 45.3, 44.5, 45.2 | 26.5, 25.8, 28.8, 27.0 | 2, 3, 3, 2 |
+| MoltenVK, the game's own | 78.82, 78.90, 78.55, 78.09 (mean 78.59) | 42.7, 42.6, 42.8, 42.5 | 27.0, 27.2, 26.8, 28.7 | 4, 4, 3, 3 |
+
+- KosmicKrisp is 5.2-5.4 FPS (6.8-7.0%) behind with and without the text libraries: they are not the cause.
+- The text libraries leave both averages alone and raise the 1% low: MoltenVK 42.5-42.8 -> 44.5-45.3 (no overlap),
+  KosmicKrisp 33.3-36.5 -> 34.5-38.6 (overlapping); KosmicKrisp without them has more hitches (4-8 against 2-5).
+- With the driver changes ruled out (entry below) and this, what is left between 2026-11-30 (76.2-76.5 against 79.2-79.7,
+  build 6998) and now is the game (6999, 7004), which cannot be run at an older build. MoltenVK lost little (now 78.6-78.9).
+Verdict: NOT THE CAUSE. KosmicKrisp's gap on 7004 is the game's change; KosmicKrisp stays off by default. The text
+libraries' lows gain holds on MoltenVK on this build.
+Revert: nothing changed.
+Data: `.local/results/bench-tl7004-*`, `.local/results/kosmickrisp/ab7004/textlibs.out`.
+
+## 2026-12-03 - KosmicKrisp's drop on Dota 7004: yesterday's driver, the swizzle fix and today's driver side by side (Steam in Offline Mode, -insecure, 1 warm-up and 4 rotated rounds of 3) - NO DIFFERENCE: the drop does not come from the driver changes of 2026-12-02
+Question: KosmicKrisp lost about 3 FPS of average and 5-8 FPS of 1% low against MoltenVK since 2026-11-30 (entry
+"KosmicKrisp against MoltenVK on Dota build 7004..." below). Did the driver changes of 2026-12-02 (patch 0019's present
+from a listener, patch 0021's swizzle fix) do it, or the game?
+Method: three builds of the same Mesa commit and patches, all on build 7004 through `game-launch` with the app's text
+libraries and `-threads 8`, HUD off, KosmicKrisp's Apple Metal folder in place: O `build-hud-x86` with
+`MESA_KK_HUDTRY=0` (patches 0001-0020 with 0019's GPU-wait present: the source of the driver the app shipped until the
+HUD fix, `3d777ca1` signed; that binary no longer exists), P `build-pace-x86` with `MESA_KK_PACETRY=G` (the same plus
+0021), K the installed driver (listener present plus 0021) on the app's run folder and cache. O and P on their own Mesa
+caches (O's refilled by one warm-up run). 4 rounds of the three, the order rotated (`ab7004/drivers.sh`); each run's
+shim log shows its driver.
+
+| Driver | avg FPS | 1% low | worst frame (ms) | hitches |
+|---|---|---|---|---|
+| O (2026-12-02 source) | 73.65, 73.46, 72.99, 73.30 (mean 73.35) | 35.8, 36.3, 35.1, 37.3 | 45.5, 47.4, 53.5, 44.0 | 5, 3, 3, 2 |
+| P (O + 0021) | 73.34, 74.05, 73.70, 73.36 (mean 73.61) | 37.3, 38.9, 39.1, 38.2 | 37.6, 31.2, 27.7, 36.5 | 4, 3, 4, 3 |
+| K (installed) | 73.50, 73.75, 73.76, 73.57 (mean 73.65) | 35.5, 37.3, 36.4, 38.4 | 51.1, 44.7, 29.3, 30.5 | 3, 2, 9, 3 |
+
+- The averages are the same (73.0-74.1 for all three), all about 5 FPS under MoltenVK's 78.7-79.0 of the series before.
+  Yesterday's driver is as slow on 7004 as today's: the drop is not from patch 0019's new present or patch 0021.
+- P's 1% low was above O's in each of the 4 rounds (37.3-39.1 against 35.1-37.3) and its worst frames shorter; K overlaps
+  both. Small, 4 runs; not a claim that 0021 helps.
+- On build 6999 (entry "The Metal HUD on KosmicKrisp...", 2026-12-02) the same path gave 74.0-74.8 FPS. Between the
+  2026-11-30 numbers (76.2-76.5, build 6998) and now, the game changed twice (6998 -> 6999 -> 7004) and the start gained
+  the text libraries (2026-12-01; MoltenVK's runs here have them too). Which of these widened the gap is not measured.
+Verdict: NO DIFFERENCE between the drivers. KosmicKrisp's drop on 7004 comes from outside the driver changes of
+2026-12-02; it stays off by default.
+Open: the text libraries (done: entry above, not the cause); older game builds cannot be run.
+Revert: nothing changed.
+Data: `.local/results/bench-drv7004-*`, `.local/results/kosmickrisp/ab7004/drivers.out`.
+
+## 2026-12-03 - KosmicKrisp against MoltenVK on Dota build 7004 through the app's start path (Steam in Offline Mode, -insecure, 1 warm-up and 4 interleaved pairs) - WORSE: about 7% slower, 1% low 33-38 against 41-45 FPS
+Question: after the owner's stutters on KosmicKrisp (entry "KosmicKrisp's present path..." above: not the present
+path), how do the two drivers compare on build 7004 as the app starts the game?
+Method: `experiments/bench.sh` through `game-launch` with the app's text libraries and `-threads 8`, HUD off, the
+owner's settings; k: the installed driver (`aca6cb59...`, patches 0001-0021) with the app's run folder and its Mesa cache
+(529 MB, built 2026-12-03 for this list); m: MoltenVK with the app's caches (first tier). Before each run that driver's
+Apple Metal folder put in place (`--metal kk|mvk`), the launcher closed. One warm-up run each, then 4 pairs, the order
+alternating (`.local/results/kosmickrisp/ab7004/series.sh`). The shim's log shows it loaded in the 5 k runs only.
+
+| Run | KosmicKrisp avg / 1% low / worst | MoltenVK avg / 1% low / worst |
+|---|---|---|
+| warm-up | 73.65 / 38.5 / 35.2 ms | 78.61 / 33.7 / 78.6 ms |
+| pair 1 | 73.43 / 36.0 / 46.5 ms | 79.00 / 41.4 / 37.8 ms |
+| pair 2 | 73.40 / 34.7 / 48.2 ms | 78.71 / 44.7 / 26.8 ms |
+| pair 3 | 73.49 / 38.0 / 31.8 ms | 78.82 / 45.0 / 26.0 ms |
+| pair 4 | 73.68 / 33.3 / 62.8 ms | 78.85 / 42.8 / 29.6 ms |
+
+- In the pairs: average 73.4-73.7 against 78.7-79.0 FPS (KosmicKrisp 6.7% lower), 1% low 33.3-38.0 against 41.4-45.0 (no
+  overlap, every pair), worst frame 31.8-62.8 against 26.0-37.8 ms, hitches 4-6 against 2-4.
+- On 2026-11-30 (entry "The Steam overlay on KosmicKrisp", "In the product": the app's launch path, 3 pairs) it was
+  76.15-76.53 against 79.24-79.66 FPS, 1% low 41.6-43.7 against 41.0-42.1, worst frame 27.5-28.2 against 27.8-29.6 ms.
+  MoltenVK's average is where it was; KosmicKrisp lost about 3 FPS of average and 5-8 FPS of 1% low since. Which change did it (Dota 6998 -> 7004, or the driver's patches 0019's HUD fix and 0021) is not
+  measured; the present path is ruled out (entry above).
+Verdict: WORSE. KosmicKrisp stays an experimental opt-in, off by default; on this build MoltenVK is smoother and faster.
+Open: the old driver on build 7004 would tell driver from game (done: entry above, no difference).
+Revert: nothing changed.
+Data: `.local/results/bench-ab7004-*`, `.local/results/kosmickrisp/ab7004/series.out`.
+
+## 2026-12-03 - KosmicKrisp's present path and the Metal HUD timed frame by frame (experiment driver, Steam in Offline Mode, -insecure, 1 warm-up and 18 interleaved timedemo runs) - REJECTED: the present path is not the cause of the stutters; the HUD costs about 1 FPS
+Question: the owner saw stutters on KosmicKrisp after the 7004 update and the new driver (patch 0019's HUD fix, 0021),
+perhaps only with the Metal HUD on; the HUD now says "Metal" where it said "Metal 4". Hypothesis: patch 0019 presents
+each frame from an `MTLSharedEventListener` on Metal's default dispatch queue, a thread that may wake late under the
+game's load, so frames reach the screen late; the timedemo measures the game's frames, not when they are shown.
+Method: one experiment driver (`.local/results/kosmickrisp/build-pace-x86`: an APFS clone of the shipped tree, Mesa
+`674c54fd` + patches 0001-0021, plus `MESA_KK_PACETRY` and `MESA_KK_PACELOG` in `wsi_common_metal_layer.m`):
+L the shipped listener, U the listener on a user-interactive serial queue, G the GPU wait in the present command
+buffer (0019 before 2026-12-02); per frame the driver logs its present call, when the present command buffer was
+committed, and the drawable's `presentedTime` (0: dropped). Started as the app starts the game (`game-launch`, the text
+libraries, `-threads 8`), KosmicKrisp's Apple Metal folder in place, its own Mesa cache filled by one cold warm-up run,
+then 3 rounds of the six (L/U/G, HUD on/off), the order rotated (`pace/series.sh`). The driver's log matched to the
+fight window by frame order (frame-time correlation 0.99 in every warm run; by time the swap and the present call are up
+to 25 ms apart: the render thread presents after the main thread's swap). Build 7004, the owner's settings.
+
+| Variant | avg FPS (3 runs) | 1% low | hitches | dropped | shown interval p99 (ms) | shown intervals over 2x median |
+|---|---|---|---|---|---|---|
+| L, HUD off | 73.37 (73.0-73.7) | 37.3 | 5 3 5 | 1 0 0 | 22.8-23.6 | 4 5 4 |
+| L, HUD on | 72.27 (71.9-72.6) | 36.0 | 3 3 4 | 1 1 1 | 23.2-23.5 | 3 3 3 |
+| U, HUD off | 73.41 (73.1-73.6) | 37.6 | 2 2 7 | 2 1 0 | 20.9-23.1 | 8 3 9 |
+| U, HUD on | 72.55 (72.4-72.8) | 36.0 | 5 3 3 | 0 1 1 | 25.5-27.8 | 9 11 10 |
+| G, HUD off | 73.77 (73.8-73.8) | 38.8 | 4 3 4 | 1 1 0 | 20.9-25.8 | 8 7 9 |
+| G, HUD on | 72.6-72.8 in runs 2-3 | 37.3 in runs 2-3 | 76 4 4 | 15 0 1 | 361.6 23.7 27.8 | 65 6 10 |
+
+- The listener waits about 9.5-9.8 ms (median) after the present call, 36-41 ms at p99 (the GPU finishing the frame);
+  the time from the call to the screen is the same in all variants (median 13.3-18.0 ms, p99 41.7-53.5 ms). No variant
+  shows frames later or drops more; the shipped L has the fewest long intervals. The listener's queue is not the cause.
+- The HUD costs about 1 FPS (1.2-1.5%) and 1-2 FPS of the 1% low in every variant.
+- Run Gh1, the first run with the HUD on after the warm-up, stalled: 33.1 FPS, 76 hitches of up to 850 ms in the first
+  two thirds of the window, 15 frames dropped; the engine's profile puts it on the render side (WaitForRendering up to
+  1.4 s, Present_RenderDevice 853 ms). Not seen again in 8 more HUD runs; unexplained (a first-run effect, or another
+  session reading code on the Mac at the time; not checked).
+- The HUD's "Metal" label was not looked at in this series (no screenshots); the shim's log shows KosmicKrisp in the
+  owner's own start of 12:20.
+- Not comparable with earlier KosmicKrisp numbers (76 FPS on 6998): another Dota build; MoltenVK not run on 7004.
+Verdict: REJECTED. The shipped present path stays. Open: the owner's stutters (a first start on a new driver and
+Dota build, like Gh1, is the remaining suspect) and KosmicKrisp against MoltenVK on build 7004.
+Revert: nothing to revert (experiment driver only; `pace/` removable).
+Data: `.local/results/kosmickrisp/pace/` (`series.out`, `pace-all.tsv`, `logs/`), `bench-pace-*` in `.local/results/`.
+
+## 2026-12-03 - Third real Dota update (6999 -> 7004): the app's checks after it (launcher.log, the text libraries' gate, no game run) - WORKS: full shader rebuild 6 min, KosmicKrisp cache 6 min, the text libraries pass the gate again
+What changed: the build hint 6999 -> 7004, the content folders and the renderer's digest. The update check (automatic
+building off; Rebuild shaders pressed) called it a full rebuild: 328,118 new pipelines of the new first tier's 351,929
+(93.2%, over the 20% threshold). The rebuild: first tier replay 351,904 pipelines, 0 failed, 0 shader libraries failed;
+189 spread passes (149 v passes cut after 8 empty ones) in 161 s; 367 s in all. Staleness: learned 6988, renderer
+changed, 0 new families or materials.
+- KosmicKrisp: the cache was out of date (its key has the installed list), built after the shader work: 343 s of replay,
+  408 s with the derivation. Mesa's folder grew from 290 to 529 MB: an out-of-date cache is kept for its hits, so the old
+  entries stay. The window showed "351,928 of about 351,929, 99%" for the whole replay: the count and percent read the
+  folder's size against a whole cache, and the kept cache was already that size. Fixed: the build keeps the folder's size
+  at its start (`work/mesa-base.txt`) and counts the growth since then (`kosmicKrispReplayOwn`, tested); the new bar is
+  not yet seen in a build.
+- Text libraries: the row said "Dota 2's text libraries changed (libpanorama_text_pango.dylib)". Only that file (Valve's
+  UI text layer, which calls Pango; not one we replace) changed; the other nine are byte-identical. Its 102 Pango,
+  FreeType and Fontconfig imports are all exported by our libraries. The gate (`src/textlibs/verify.sh`, read-only, 16 s)
+  passed: 16 font pairs, 117 of 117 Pango cases, 1,148 of 1,148 glyph sets identical, pre-warm checks identical; the same
+  library set (`c278d853be994838`, already in `verified.txt`). `src/textlibs/known.txt` takes the new digest.
+Verdict: WORKS. Not checked: a game run on build 7004 with either experimental option.
+Revert: `git checkout src/textlibs/known.txt` (the row is then off on build 7004).
+
+## 2026-12-02 - The Metal HUD on KosmicKrisp: the present waited on the GPU in an otherwise empty command buffer (Steam in Offline Mode, -insecure, 4 menu starts with screenshots, 4 interleaved timedemo pairs) - FIXED in patch 0019, no speed loss, the Steam overlay kept
+Question: why does Apple's Metal HUD (the owner's launch setting) blink on KosmicKrisp with the app's present path
+(`direct`, patch 0019; entry "Heroes partly not drawn..." below), and can it be fixed without losing Steam's overlay?
+Method: one experiment build of the app's driver tree (`.local/results/kosmickrisp/build-hud-x86/`) with the present
+chosen by a test-only variable, started as the app starts the game (`game-launch`, the text libraries,
+`-novid -threads 8 -prewarm_panorama -console -insecure`, `MTL_HUD_ENABLED=1`) with Steam's overlay library and its
+log, Steam in Offline Mode; per start 10 full-screen screenshots at the main menu 0.7 s apart, then Shift+Tab posted to
+the game and a screenshot with the overlay open (`hud/hud-run.sh`). The HUD counted by its bright text pixels in its
+panel (0 or 556; 561 with the overlay open). Speed: `bench.sh` with the app's KosmicKrisp start, HUD off, one warm-up,
+then 4 interleaved pairs (`hud/series.sh`).
+
+| Present after the Metal 4 queue | HUD in 10 shots | Overlay opens | HUD with the overlay open |
+|---|---|---|---|
+| 0: one Metal 3 command buffer: wait on an event, `presentDrawable:` (patch 0019 until now) | 0 | yes | yes |
+| 1: the wait in its own command buffer, the present in a second | 2 | yes | yes |
+| 2: a shared event; when the CPU sees it, a command buffer with only `presentDrawable:` | 10 | yes | yes |
+
+- The baseline's clue: the HUD was in no shot, but in every shot with the overlay open. The HUD seems to draw only into
+  a presenting command buffer that already holds drawing; ours held only the GPU wait, and the overlay's drawing filled
+  it. Variant 2 has no GPU wait: the Metal 4 queue signals a shared event, a listener on the CPU commits the present.
+- Speed (timedemo, average / 1% low FPS): variant 2 73.68, 74.75, 74.36, 74.23 (mean 74.26) / 35.8, 40.9, 40.4, 40.5;
+  variant 0 74.28, 74.00, 73.97, 74.14 (mean 74.10) / 39.8, 39.6, 39.9, 41.4. The same; variant 2's first run had 9
+  hitches against 1-3 in the others (one run, not repeated in the fourth pair, which was taken to check it).
+- The variant was not checked against Metal 4's own frame signal (`signalDrawable:`): about 3 FPS slower before
+  (FINDINGS 2026-11-30, "The Steam overlay on KosmicKrisp").
+- The shipped code (patch 0019 regenerated, no switch; a clean build of the patched tree with 0020 on top): HUD in 12 of
+  12 shots, the overlay opens with the HUD over it (`hud/ship-*.png`), one start.
+Verdict: FIXED. Patch 0019 presents through a listener on a shared event instead of a GPU wait. A new driver means the
+KosmicKrisp cache is built again (its key has the driver's digest).
+Revert: patch 0019 from git (`git checkout patches/kosmickrisp/0019-metal-wsi-present.patch`), `make kosmickrisp`.
+Data: `.local/results/kosmickrisp/hud/` (shots, `series.out`, `bench-hud-*` in `.local/results/`).
+
+## 2026-12-02 - The missing heroes on KosmicKrisp traced: an out-of-range alpha swizzle on the game's BC1 views (debug driver build, Steam in Offline Mode, -insecure, 10 menu starts, 3 interleaved timedemo pairs) - FIXED in the driver (patch 0021), no speed loss
+Question: why does KosmicKrisp leave out Drow Ranger's face, body and legs and almost all of Broodmother in the main
+menu background ("Trove of Terror"; entry below), and can the driver be fixed?
+Method: a debug build of the app's driver tree (Mesa `674c54fd` + the 20 patches, `.local/results/kosmickrisp/arcana/
+mesa-cap/`, every edit marked `ARCANA-*`) started as the app starts the game (`game-launch`, the text libraries,
+`-novid -threads 8 -prewarm_panorama -console -insecure`), Steam in Offline Mode, the owner's settings; switches read
+from files once per presented frame, so one start tries several variants at the main menu; full-screen screenshots
+(`menu-dbg.sh`). The debug build can write a two-frame log of every draw with its shaders' MSL, skip draws by shader,
+override state, rewrite a shader's MSL before compiling, and log every distinct image view.
+Results:
+- Not the state: culling off, depth test and write off, vertex fetch clamps off, occlusion results forced to pass:
+  the heroes stay missing in each. The menu frame uses no occlusion query. No pipeline fails to compile.
+- The fragment shaders of the missing parts alpha-test (`discard_fragment()` when albedo alpha x a ramp x the
+  instance tint's alpha is under a threshold). With `discard_fragment()` taken out of every MSL text at compile
+  (`KK_DBG_NODISCARD=1`), Drow and Broodmother are drawn whole (`nodisc-t0.png`). An MSL rewrite that paints the
+  albedo's alpha shows 0 on exactly the missing parts (`vis1-t0.png`, `vis2-t0.png`); ramp and tint are 1.
+- The image view log (`views.txt`, 30 distinct views in the menu): the game creates its BC1 views (formats 131
+  `BC1_RGB_UNORM` and 132 `BC1_RGB_SRGB`, no alpha in the format) with the component mapping R, G, B, `0x7FFFFFFF`
+  (`VK_COMPONENT_SWIZZLE_MAX_ENUM`, not a valid value; every other view has valid values). Mesa's runtime keeps it
+  (it maps only `IDENTITY`), and KosmicKrisp's `vk_swizzle_to_pipe` reaches `UNREACHABLE` for it, which a release
+  build does not check: the composed Metal swizzle came out R, G, B, R, so alpha was read from red instead of the
+  format's constant 1 (Metal `BC1_RGBA` with an RGB1 swizzle). Dark texels became transparent and failed the alpha
+  test. MoltenVK draws these views whole.
+- Fix (ours, `.local/results/kosmickrisp/arcana/0021-swizzle-out-of-range-identity.patch`, one file,
+  `kk_image_view.c`): a value outside the valid ones is read as identity for its component. With it, Drow and
+  Broodmother are drawn whole and opaque as on MoltenVK (`fix1-t0.png`, debug build with the fix; `kkfix-*.png`, the
+  clean build).
+- Speed: the clean build with only patch 0021 (`build-fix/`) against the app's installed driver `3d777ca1`, each with
+  its own empty Mesa cache (Mesa keys it by the driver build) and one warm-up run, then 3 interleaved warm pairs
+  (`bench.sh` through `kk-launcher.sh`, `game-launch` with a run folder in `.local/`; replay 9036234584, window
+  97250-98150, `-threads 8`; Steam spinning at 100% of a core throughout, both variants alike): before 74.01 / 74.02 /
+  73.83 FPS (mean 73.95), after 74.43 / 74.49 / 74.42 (74.45); 1% low 33.21 / 41.18 / 40.47 against 41.55 / 36.65 /
+  40.09; 0.1% low 21.48 / 33.66 / 34.39 against 33.24 / 25.41 / 32.79; worst frame 46.56 / 29.71 / 29.08 against
+  30.08 / 39.36 / 30.50 ms; hitches 5 / 2 / 2 against 1 / 6 / 2 (`sw-old-*`, `sw-fix-*`, 23:33-23:38). The 0.5 FPS
+  is in 3 of 3 pairs but within what two builds of one tree differ by; no loss either way. The runs are below the
+  2026-11-30 KosmicKrisp numbers (76-77) because their Mesa caches hold only what one run filled.
+- Not checked: whether game scenes outside the menu sample BC1 views alpha-tested (the fight screenshots of
+  2026-11-30 looked like MoltenVK's); the fix covers every view either way.
+Change (and how to revert): none in the repository, the app or the install. MoltenVK's `shaders.cache.blob` in the
+install is unchanged (SHA-256 equal to `caches/blob.sha` after the series); the game's index `shaders.cache` grew, as
+on every start. The Metal cache folder stayed KosmicKrisp's for the next session's runs, which put it back (`--metal mvk`).
+Shipped the same day (owner's yes): `patches/kosmickrisp/0021-swizzle-out-of-range-identity.patch`, built with the
+HUD fix (entry above) by `make kosmickrisp`; the new driver digest makes the KosmicKrisp cache due again (one rebuild).
+Revert: remove the patch, `make kosmickrisp`.
+Verdict: FIXED in the driver (a KosmicKrisp bug met by an invalid value from the game), no speed loss. Upstream Mesa
+could take the same change.
+
+## 2026-12-02 - Heroes partly not drawn on KosmicKrisp in the main menu background (Steam in Offline Mode, -insecure, 6 menu starts with screenshots) - FOUND: a KosmicKrisp fault, not ours; cause open
+Question: the owner saw arcana heroes drawn wrong on KosmicKrisp after a start through Steam (main menu, "Trove of
+Terror" background). Is it the app's driver build, its cache, or KosmicKrisp?
+Method: the game started as Steam's launch option starts it (the app's `game-launch` with the app's run folder, the
+text libraries, the owner's launch settings `-novid -threads 8 -prewarm_panorama -console`, plus `-insecure`), Steam in
+Offline Mode, the owner's video settings (2560x1440, FSR); 3-5 full-screen screenshots 45-110 s after the start, at
+the main menu; then quit. Each variant one start. Script: `.local/results/kosmickrisp/arcana/menu-kk.sh` (`menu.sh`
+for MoltenVK through the app), screenshots and run folders next to it.
+- MoltenVK (the app's start, KosmicKrisp's cache read as out of date, below): Broodmother, Drow Ranger (arcana set) and
+  Tidehunter whole and opaque.
+- KosmicKrisp, the app's driver `3d777ca1` with its cache: Tidehunter, the ice blades, webs, Drow's hat, collar and
+  parts of her cape drawn; Drow's face, body and legs and almost all of Broodmother missing (a faint outline). As in
+  the owner's screenshot.
+- The same with an empty Mesa cache (3 MB written): the same. Not the cache, nor patches 0012 and 0020.
+- steamac's full tree (all 98 patches, `steamac-prefix`, empty cache): the same. Not a patch we left out.
+- `+r_morphing_enabled 0`: the same. `+r_skinning_enabled 0` (applied: the models stand in their rest pose): the same.
+  Not morph targets, not skinning.
+- Neither console variable was stored in the game's settings.
+- The Metal HUD (the owner's launch setting) blinks on KosmicKrisp with the app's present path (`direct`, patch 0019),
+  as the owner saw: it is in 2 of 20 screenshots of the four `direct` runs, against 3 of 3 on MoltenVK and 5 of 5 on
+  steamac's tree, which presents through Mesa's ordinary path (the HUD says "Composited" there, "Direct" with ours).
+  The game's own picture is whole in every shot; only Apple's overlay comes and goes. Cause found and fixed the same
+  day (entry "The Metal HUD on KosmicKrisp..." above).
+Found on the way: `make install` now signs the app ad hoc (2026-12-02); that changes the bytes of the bundled driver,
+whose SHA-256 is KosmicKrisp's cache key (`driver`), so the app read the built cache as out of date ("this copy of the
+app has another KosmicKrisp driver") and started the game on MoltenVK. Mesa's own cache still hit (it did not grow).
+Change (and how to revert): none to the install; the Metal cache folder was put back to MoltenVK's (`--metal mvk`), the
+KosmicKrisp switch left on.
+Verdict: FOUND, a fault in KosmicKrisp's drawing of some hero materials (both builds); cause open. Next: a Metal frame
+capture of one menu frame on KosmicKrisp to find the draws that come out empty, and what their pipelines use. Until
+then the KosmicKrisp row and the README name it as a known problem.
+
+## 2026-12-02 - Launch switches of the app's Launch settings checked again on build 6999 (library read, no game run) - FOUND: -novid, -threads, -prewarm_panorama, -console; NOT FOUND: -prewarm, map_enable_background_maps
+Question: which launch options of the owner's Launch settings list (2026-12-02) does the game's current build have?
+Method: as in the entry of 2026-11-25 on `-high`: a switch exists if the 32-bit MurmurHash2 of its lower-case name with
+its dash (seed 0x31415926) is a constant in one of the game's 65 libraries (`game/bin/osx64`, `game/dota/bin/osx64`,
+the game binary); a console variable exists if its name is stored as text. The method was checked again on this build:
+`-high` and `-low` (libengine2), `-vulkan_disable_steam_shader_cache` and `-disable_async_shaders`
+(librendersystemvulkan) are found, a made-up `-nosuchswitch_xyz` is not. A random 4-byte match in a large library is
+possible, so "found" is strong evidence, not proof; "not found" means no library can compare against that name.
+- Found: `-novid` (libclient, hash 43007fa2), `-threads` (libengine2 and libtier0, 953773af), `-prewarm_panorama`
+  (libclient, 9511255e), `-console` (libengine2, 023d1f61). The owner confirmed `-novid` works in the game.
+- Not found: `-prewarm` (hash abf2a31d in no library, its text in none), `map_enable_background_maps` (no library has
+  its name), as on build 6988.
+Change (and how to revert): the rows "Still main menu" and "Prewarm" were removed from the app's Launch settings
+(`launchSwitches` in `src/launcher/Help.swift`); revert by putting them back there. Nothing in the install was touched
+(read only). Script: `.local/results/launch-switches/switches.py`.
+Verdict: FACTS; the two missing ones are not offered.
 
 ## 2026-12-01 - Fonts derived from the game's style files for the pre-warm, "Prepare fonts" (real install through the app, Steam offline, blast and fresh, 3 cycles of 3 states) - BETTER on a first run: the text frames 18 to 13-14 ms without a learned list
 

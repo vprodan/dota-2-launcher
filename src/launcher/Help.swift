@@ -15,6 +15,10 @@ struct HelpText: Equatable {
     var linkURL: String? = nil
     /// A line the sheet shows by itself with a Copy button next to it (the launch option's text), for pasting elsewhere.
     var copyText: String? = nil
+    /// The first button's title, and a second one that only closes the sheet (nil: OK alone, or OK and the link). With
+    /// `laterTitle` the first button is an answer (showHelp's `done`), e.g. the launch option's "Done, it's set".
+    var okTitle = "OK"
+    var laterTitle: String? = nil
 
     /// The sheet's text: the first line, then the steps, numbered when there are several.
     var body: String {
@@ -56,6 +60,8 @@ struct ConfirmText: Equatable {
     let body: String
     let confirm: String
     var cancel = "Keep working"
+    /// A third answer between the default (`cancel`) and the destructive `confirm` (Sections.swift, showChoice).
+    var alternative: String? = nil
 }
 
 enum StopAction { case quit, skip }
@@ -195,6 +201,11 @@ func cleanInstalledByApp(_ i: CleanInputs) -> Bool {
     i.stamp || i.originalBlob || i.cacheEntries.contains("blob.sha") || i.cacheEntries.contains("previous") || i.cacheEntries.contains("original")
 }
 
+/// What happens to the game's cache file when the app kept the game's own one from before its first rebuild
+/// (caches/original/): put back (the default of `--clean`, and the way until 2026-12-02), or removed with the app's file,
+/// so no file is left (the kept one goes with caches/). Without a kept one the app's file is removed in either case.
+enum CleanChoice: Equatable { case restoreGameFile, removeAll }
+
 /// What "Remove the shader caches" removes, in an order that is safe against a crash half-way: the stamp first (the app
 /// then reads its caches as missing, never as valid; the rest of a half-finished removal is what a second one removes),
 /// then the game's cache file (the game's own from before put back, else the app's removed), Apple's Metal cache for
@@ -203,11 +214,12 @@ func cleanInstalledByApp(_ i: CleanInputs) -> Bool {
 /// writes it and the game rewrites it itself and it holds only the pipeline-layout table (FINDINGS 2026-11-20 "Small facts found on the
 /// way", 2026-11-25 "Cache invalidation"), so it stays. The export
 /// (invoker/), the same-length helper copies (samelength-*) and launcher.log are not in caches/ and stay too.
-func cleanPlan(_ i: CleanInputs) -> [CleanStep] {
+func cleanPlan(_ i: CleanInputs, choice: CleanChoice = .restoreGameFile) -> [CleanStep] {
     var steps: [CleanStep] = []
     if i.stamp { steps.append(.removeStamp) }
     let ours = cleanInstalledByApp(i)
-    if i.originalBlob { steps.append(.putBackOriginalBlob) } else if ours && i.liveBlob { steps.append(.removeLiveBlob) }
+    if i.originalBlob && choice == .restoreGameFile { steps.append(.putBackOriginalBlob) }
+    else if ours && i.liveBlob { steps.append(.removeLiveBlob) }
     if i.liveBlobStaging { steps.append(.removeBlobStaging) }
     if ours && i.metalCache { steps.append(.removeMetalCache) }
     steps += i.cacheEntries.filter { $0 != "stamp.txt" && !cleanKeptEntries.contains($0) }.sorted().map { .removeEntry($0) }
@@ -226,12 +238,6 @@ func cleanStepText(_ step: CleanStep) -> String {
     }
 }
 
-/// The row's words (under the button's group title "Shaders").
-func cleanCacheNote() -> String {
-    "Removes the shader caches the app built: its cache file in Dota 2 (the game's own file from before goes back), " +
-        "Apple's Metal cache for Dota and the copies the app keeps. Dota is then back to stock until the next rebuild."
-}
-
 /// The row's status line and whether the button is enabled (it stays enabled while Dota or other work runs: the click
 /// then says what to do first, cleanCacheHelp).
 func cleanCacheStatus(gameFound: Bool, plan: [CleanStep]) -> (String, Bool) {
@@ -239,6 +245,22 @@ func cleanCacheStatus(gameFound: Bool, plan: [CleanStep]) -> (String, Bool) {
     if plan.isEmpty { return ("Nothing to remove: no shader caches of the app's are in place.", false) }
     if plan.contains(.removeStamp) { return ("In place: the shader caches the app built.", true) }
     return ("Left from an earlier removal or rebuild: some of the app's cache files.", true)
+}
+
+/// A row job's overall fraction (0...1) from its phases' expected lengths in seconds: the phases before `phase` count
+/// whole, the running one by its own fraction `own` (0...1). Phases expected to take 0 s count for nothing.
+func phasedFraction(_ seconds: [Double], phase: Int, own: Double) -> Double {
+    let total = seconds.reduce(0) { $0 + max($1, 0) }
+    guard total > 0, !seconds.isEmpty else { return min(max(own, 0), 1) }
+    let p = min(max(phase, 0), seconds.count - 1)
+    let before = seconds.prefix(p).reduce(0) { $0 + max($1, 0) }
+    return min(max((before + max(seconds[p], 0) * min(max(own, 0), 1)) / total, 0), 1)
+}
+
+/// A phase without a count of its own, by time: elapsed against expected, held at 95% while it runs longer.
+func timedOwn(elapsed: Double, expected: Double) -> Double {
+    guard expected > 0 else { return 0 }
+    return min(max(elapsed / expected, 0), 0.95)
 }
 
 /// "Remove the shader caches" while Dota runs, other work of the app runs (a rebuild, a put-back, the update check), or
@@ -259,12 +281,15 @@ func byteText(_ bytes: Int) -> String {
     bytes >= 1_000_000_000 ? String(format: "%.1f GB", Double(bytes) / 1e9) : "\(max(bytes, 0) / 1_000_000) MB"
 }
 
-/// The confirmation before the removal: what goes, that Dota is back to stock until the next rebuild, and how long that
-/// rebuild takes at the shader quality video.txt names (`estimate`: rebuildEstimate). "Keep the caches" is the default.
+/// The confirmation before the removal (`plan`: the default one, cleanPlan with .restoreGameFile): what goes, that Dota is
+/// back to stock until the next rebuild, and how long that rebuild takes at the shader quality video.txt names
+/// (`estimate`: rebuildEstimate). "Keep the caches" is the default. When the game's own file from before is kept, a third
+/// answer: "Restore the game's file" (that file goes back) next to "Remove" (no file is left; CleanChoice). Until
+/// 2026-12-02 the row had these words as its note.
 func cleanCacheConfirmation(plan: [CleanStep], bytes: Int, quality: Int, estimate: String, autoRebuild: Bool) -> ConfirmText {
     var what: [String] = []
-    if plan.contains(.putBackOriginalBlob) { what.append("the shader cache file the app installed in Dota 2 (the game's own file from before goes back)") }
-    else if plan.contains(.removeLiveBlob) { what.append("the shader cache file the app installed in Dota 2") }
+    let restorable = plan.contains(.putBackOriginalBlob)
+    if restorable || plan.contains(.removeLiveBlob) { what.append("the shader cache file the app installed in Dota 2") }
     if plan.contains(.removeMetalCache) { what.append("Apple's Metal cache for Dota") }
     if plan.contains(where: { if case .removeEntry = $0 { return true }; return false }) || plan.contains(.removeStamp) {
         what.append("the copies the app keeps (other shader quality levels, a stopped rebuild)")
@@ -273,10 +298,13 @@ func cleanCacheConfirmation(plan: [CleanStep], bytes: Int, quality: Int, estimat
     let size = bytes >= 1_000_000 ? " Up to \(byteText(bytes)) are freed." : "" // below 1 MB: not worth a number
     let next = autoRebuild ? "It starts by itself the next time the app opens (building automatically is on), or press Rebuild shaders."
         : "Press Rebuild shaders when you want it (building automatically is off)."
-    let body = "This removes \(wordList(what)).\(size) The game files the app read are kept.\n\n" +
+    let choice = restorable ? "\n\nThe app kept Dota's own shader cache file from before its first rebuild. Restore the game's " +
+        "file puts it back; Remove leaves no cache file there, and the kept one goes too." : ""
+    let body = "This removes \(wordList(what)).\(size) The game files the app read are kept.\(choice)\n\n" +
         "Dota is then back to stock: its first start takes minutes and fights hitch the first time effects appear, until the " +
         "shaders are rebuilt. A rebuild at shader quality \(quality) takes \(estimate) on an M4 Pro, with Dota closed. \(next)"
-    return ConfirmText(title: "Remove the shader caches?", body: body, confirm: "Remove", cancel: "Keep the caches")
+    return ConfirmText(title: "Remove the shader caches?", body: body, confirm: "Remove", cancel: "Keep the caches",
+                       alternative: restorable ? "Restore the game's file" : nil)
 }
 
 /// The window's text line after the removal (`failure`: why a step failed; the steps before it are done; `stampGone`:
@@ -290,22 +318,102 @@ func cleanCacheNotice(removed: Int, failure: String?, stampGone: Bool) -> String
         : "Shader caches removed. Dota is back to stock until the next rebuild."
 }
 
+// MARK: - The window's status rows (main.swift, refresh): Game, Shader Cache, Metal Cache
+
+/// The row labels, top to bottom (the window's top line with the build and About went on 2026-12-02: the build is the
+/// Game row's value, About is in the app menu).
+let statusRowLabels = ["Game", "Shader Cache", "Metal Cache"]
+
+/// A row's value and its dot: true green, false orange, nil grey.
+struct StatusRow: Equatable {
+    let text: String
+    let ok: Bool?
+}
+
+/// What the Game and Shader Cache rows show for MoltenVK's caches (main.swift reads it from CacheState).
+struct StatusInputs: Equatable {
+    var gameFound = false
+    var build = "?"
+    var unavailable: String?    // why this copy cannot rebuild
+    var blobBytes = 0
+    var heldBack = false
+    var rebuildReason: String?
+    var updateDue = false
+    var putBack = false
+    var restDue = false
+    var tierOnly = false
+    var metalPresent = false        // MoltenVK's Metal folder exists (live, or kept aside while KosmicKrisp's is live)
+    var metalLive: MetalDriver?     // with KosmicKrisp in the app: whose folder is live (nil: the plain row)
+    var liveMetalPresent = false
+    var otherMetalKept = false
+}
+
+/// The Game row: the build, or why the app cannot work with it.
+func gameStatusRow(_ i: StatusInputs) -> StatusRow {
+    guard i.gameFound else { return StatusRow(text: "Dota 2 not found", ok: false) }
+    if let reason = i.unavailable { return StatusRow(text: "Dota 2 build \(i.build); app incomplete: \(reason)", ok: false) }
+    return StatusRow(text: "Dota 2 build \(i.build)", ok: true)
+}
+
+/// The Shader Cache row follows the driver the next start uses: with KosmicKrisp on in an app that carries it
+/// (`kosmicKrisp` non-nil), KosmicKrisp's cache and whether the next start can use it; MoltenVK's caches otherwise.
+func shaderCacheStatusRow(_ i: StatusInputs, kosmicKrisp k: KosmicKrispInputs? = nil) -> StatusRow {
+    guard i.gameFound else { return StatusRow(text: "-", ok: nil) }
+    if let k = k, k.on { return kosmicKrispStatusRow(k) }
+    let megabytes = String(format: "%.1f MB", Double(i.blobBytes) / 1_000_000)
+    if i.heldBack { return StatusRow(text: "last rebuild failed; the earlier caches stay in place (\(megabytes))", ok: false) }
+    if i.rebuildReason == nil && i.updateDue { return StatusRow(text: "valid, \(megabytes); an update check is due", ok: true) }
+    if i.putBack { return StatusRow(text: "caches kept for these video settings; put back before the next start", ok: true) }
+    if i.restDue { return StatusRow(text: "first part installed, \(megabytes); the rest is still to build", ok: true) }
+    if i.rebuildReason == nil && i.tierOnly { return StatusRow(text: "valid, \(megabytes) (the first part; the full set is optional)", ok: true) }
+    if let reason = i.rebuildReason { return StatusRow(text: "rebuild due: \(reason)", ok: false) }
+    return StatusRow(text: "valid, \(megabytes)", ok: true)
+}
+
+/// The Shader Cache row with KosmicKrisp on: built and used by the next start (green), or why the game starts on
+/// MoltenVK instead (orange). The launch option's state is what Steam's files say (unknown: not counted against it).
+func kosmicKrispStatusRow(_ k: KosmicKrispInputs) -> StatusRow {
+    // short enough for the row (its tooltip has the same text); the row's status line in Advanced settings says more
+    let moltenVK = "starts on MoltenVK"
+    switch k.cache {
+    case .notBuilt: return StatusRow(text: "KosmicKrisp not built; the game \(moltenVK)", ok: false)
+    case .stale(let why): return StatusRow(text: "KosmicKrisp out of date (\(why)); \(moltenVK)", ok: false)
+    case .built(let bytes):
+        let built = "KosmicKrisp, \(byteText(bytes))"
+        guard k.mainReady else { return StatusRow(text: "\(built); shader caches due first, \(moltenVK)", ok: false) }
+        if k.viaSteamOption { return StatusRow(text: "\(built); Dota 2 starts on it from this window", ok: true) }
+        switch k.launchOption {
+        case .set: return StatusRow(text: "\(built); the next start through Steam uses it", ok: true)
+        case .unknown: return StatusRow(text: "\(built); used through Steam's launch option", ok: true)
+        case .notSet: return StatusRow(text: "\(built); no launch option in Steam, \(moltenVK)", ok: false)
+        case .otherCopy: return StatusRow(text: "\(built); the launch option starts another copy", ok: false)
+        case .otherCommand: return StatusRow(text: "\(built); another launch option in Steam, \(moltenVK)", ok: false)
+        }
+    }
+}
+
+/// The Metal Cache row: Apple's Metal cache folder for Dota (with KosmicKrisp in the app: whose folder is live and
+/// whether the other driver's is kept, metalStatusText). Green when MoltenVK's caches have their folder (`metalPresent`
+/// is about MoltenVK's folder, wherever it is), orange when it is empty.
+func metalStatusRow(_ i: StatusInputs) -> StatusRow {
+    guard let live = i.metalLive else { return StatusRow(text: i.metalPresent ? "present" : "empty", ok: i.metalPresent) }
+    return StatusRow(text: metalStatusText(present: i.liveMetalPresent, live: live, otherKept: i.otherMetalKept), ok: i.metalPresent)
+}
+
 // MARK: - The window's buttons, the Dock menu and the automatic start (main.swift)
 
-/// What decides the window's buttons and the Dock menu's items (main.swift reads it from the window's state; the rows'
-/// availability comes from their own status functions, fullSetStatus and cleanCacheStatus).
+/// What decides the window's buttons and the Dock menu's item (main.swift reads it from the window's state).
 struct WindowActionInputs: Equatable {
     var gameFound = false, viaSteamOption = false, gameRunning = false, busy = false
     var stopping = false        // Skip or Quit waits for a file step, or the shader caches are being removed
     var launched = false        // the game was asked to start and has not appeared yet (or the first start is watched)
     var heldBack = false        // a remembered failure holds automatic work back: Rebuild reads "Try again"
-    var fullSetAvailable = false, cleanAvailable = false
 }
 
+/// The window's two buttons (since 2026-12-02 the Dock menu has Play only; Show Window, Rebuild shaders and the rows'
+/// items went).
 enum WindowAction: String, Equatable, CaseIterable {
-    case showWindow, play, rebuild, fullSet, clean
-    var dockKey: String { rawValue }
-    static func fromDockKey(_ key: String) -> WindowAction? { WindowAction(rawValue: key) }
+    case play, rebuild
 }
 
 struct ActionItem: Equatable {
@@ -337,13 +445,9 @@ func rebuildItem(_ i: WindowActionInputs) -> ActionItem {
                enabled: !i.busy && !i.stopping && i.gameFound && !i.gameRunning)
 }
 
-/// The Dock icon's menu: the window's actions with its buttons' titles and conditions (each item clicks the button or
-/// calls the row's own action, so the same sheets come up; a sheet shows the window first). Show Window is always on.
-func dockMenuItems(_ i: WindowActionInputs) -> [ActionItem] {
-    [ActionItem(action: .showWindow, title: "Show Window", enabled: true), playItem(i), rebuildItem(i),
-     ActionItem(action: .fullSet, title: "Build the full set", enabled: i.fullSetAvailable && !i.stopping),
-     ActionItem(action: .clean, title: "Remove the shader caches", enabled: i.cleanAvailable && !i.stopping)]
-}
+/// The Dock icon's menu (owner, 2026-12-02): Play only, "Skip and play" while work runs, with the Play button's title and
+/// conditions (the item clicks the button). The Dock icon itself shows the window.
+func dockMenuItems(_ i: WindowActionInputs) -> [ActionItem] { [playItem(i)] }
 
 /// Whether the game starts by itself now. Since 2026-11-27 there is no countdown: with "Start Dota 2 automatically" on
 /// it starts at once at the two moments the app asks this, the check at the app's start finding nothing due and the end
@@ -377,6 +481,20 @@ func autoStartSkippedNotice(after previous: String?) -> String {
 let autoStartTip = "Starts Dota 2 at once when the check finds nothing to do or the work has finished (not after a " +
     "failed or stopped rebuild). Hold Option while opening the app to skip it once."
 
+/// "Close the app after Dota starts" (main.swift: the checkbox under "Start Dota 2 automatically"; off by default,
+/// 2026-12-02).
+let quitAfterStartKey = "quitAfterStart"
+let quitAfterStartTip = "Quits the app once Dota 2 is running after the app started it (after the game's first start " +
+    "is watched, when one is). The check after the game quits then does not run; it runs the next time the app opens."
+
+/// Whether the app quits now: the setting is on, the game the app asked to start is seen running (not at the request to
+/// Steam, and not when the game was started elsewhere), the first start's watch is over, and no work or stop runs. Never
+/// in the preview.
+func quitAfterStartNow(setting: Bool, preview: Bool, startedByApp: Bool, gameRunning: Bool, watchingFirstStart: Bool,
+                       busy: Bool, stopping: Bool) -> Bool {
+    setting && !preview && startedByApp && gameRunning && !watchingFirstStart && !busy && !stopping
+}
+
 // MARK: - Building the shader caches automatically (main.swift: the checkbox above "Start Dota 2 automatically")
 
 /// The setting "Build the shader caches automatically", the main window's checkbox above "Start Dota 2 automatically"
@@ -389,7 +507,7 @@ let autoBuildDefault = false
 
 /// The tooltip of "Build the shader caches automatically" (it has no note line: the main window has no room for one).
 let autoBuildTip = "Starts the shader work that is due (the first build, a rebuild after a Dota or macOS update, the rest " +
-    "of the full set, the update check) by itself when the app opens and when the game quits. Off: the window says what " +
+    "of the full set, the update check, the KosmicKrisp cache when that option is on) by itself when the app opens and when the game quits. Off: the window says what " +
     "is due and how long it takes; press Rebuild shaders to start it. Putting back caches the app kept takes seconds and " +
     "always runs."
 
@@ -401,23 +519,41 @@ struct DueWorkInputs: Equatable {
     var updateDue = false       // the update check after a Dota update
     var unavailable = false     // this copy of the app cannot build (invokerUnavailable)
     var heldBack = false        // a remembered failure holds automatic work back
+    var kosmicKrisp = false     // the KosmicKrisp option is on (in an app that carries it) and its cache is not built or out of date
+    var kosmicKrispHeldBack = false // its last build failed for this same key: not again by itself (kosmicKrispFailedFile)
 }
 
 /// Whether the due work runs now (at the app's start, the check after the game quits, and the work the window starts).
 /// The two put-backs always run: they take seconds and make the installed caches match the game again, and they need
 /// no build. The rest runs when "Build the shader caches automatically" is on, or when the user asked for it
 /// (`requested`: Rebuild shaders, Try again, Build the full set); a remembered failure holds it back unless asked for.
+/// The KosmicKrisp cache counts as due work since 2026-12-02 (owner: Rebuild shaders builds it too; the row has no button
+/// of its own since): after its own failure only when asked for.
 func dueWorkStartsNow(_ due: DueWorkInputs, autoBuild: Bool, requested: Bool) -> Bool {
     if due.restoreBlob || (due.putBack && !due.unavailable) { return true }
-    guard !due.unavailable, due.rebuild || due.updateDue else { return false }
+    let kosmicKrisp = due.kosmicKrisp && (requested || !due.kosmicKrispHeldBack)
+    guard !due.unavailable, due.rebuild || due.updateDue || kosmicKrisp else { return false }
     return (autoBuild || requested) && (!due.heldBack || requested)
 }
 
 /// What Rebuild shaders asks for: the work that is due (also after a remembered failure: "Try again"), so a due update
-/// check stays an update check and a wanted rest stays the rest, or, with nothing due, a rebuild from scratch.
+/// check stays an update check and a wanted rest stays the rest, or, with nothing due, a rebuild from scratch. A due
+/// KosmicKrisp cache is due work: the click builds only that (the MoltenVK caches stay as they are).
 enum RebuildRequest: Equatable { case dueWork, fromScratch }
 func rebuildRequest(_ due: DueWorkInputs) -> RebuildRequest {
-    due.heldBack || due.rebuild || due.updateDue ? .dueWork : .fromScratch
+    due.heldBack || due.rebuild || due.updateDue || due.kosmicKrisp ? .dueWork : .fromScratch
+}
+
+/// Whether the KosmicKrisp cache is built after the shader work, in the same work (owner, 2026-12-02): the option on in an
+/// app that carries it (`on`), the MoltenVK caches it is made from installed with nothing due for them (`mainReady`,
+/// read after the work), that work done or with nothing to do, and the cache not built or out of date (`due`) or a
+/// rebuild from scratch asked for (`fromScratch`: Rebuild shaders with nothing due; a built cache is then rebuilt from
+/// nothing, kosmicKrispBuildStartsFresh). Without a click only with building automatically on and not after its own
+/// failure for the same key (`heldBack`).
+func kosmicKrispBuildFollows(on: Bool, due: Bool, heldBack: Bool, mainReady: Bool, workFailure: String?, fromScratch: Bool,
+                             autoBuild: Bool, requested: Bool) -> Bool {
+    guard on, mainReady, workFailure == nil || workFailure == nothingDue, due || fromScratch else { return false }
+    return requested || (autoBuild && !heldBack)
 }
 
 /// How long the window waits for the game to appear after Steam was asked to start it before Play is on again (Steam may
@@ -602,62 +738,74 @@ func kosmicKrispNote() -> String {
         "app's own library into the game, and it works only when Steam starts the game through the app's launch option."
 }
 
-/// The row's status line and whether "Build the KosmicKrisp cache" can be pressed (it stays enabled while Dota or other
-/// work runs: the click then says what to do first, kosmicKrispBuildHelp).
-func kosmicKrispStatus(_ i: KosmicKrispInputs) -> (text: String, build: Bool) {
-    guard i.gameFound else { return ("Available once Dota 2 is found.", false) }
+/// The row's status line. Since 2026-12-02 the row has no button: Rebuild shaders (and the automatic work) builds the cache
+/// while the option is on (kosmicKrispBuildFollows).
+func kosmicKrispStatus(_ i: KosmicKrispInputs) -> String {
+    guard i.gameFound else { return "Available once Dota 2 is found." }
     let size = kosmicKrispSizeText(pipelines: i.pipelines), minutes = kosmicKrispMinutes(pipelines: i.pipelines)
     switch i.cache {
     case .notBuilt, .stale:
-        guard i.mainReady else { return ("Build the shader caches first (Rebuild shaders): this cache is made from them.", false) }
         let what: String
         if case .stale(let why) = i.cache { what = "Out of date (\(why))" } else { what = "Not built yet" }
-        let off = i.on ? " Until then the game starts on MoltenVK." : ""
-        return ("\(what): about \(size), about \(minutes) min with Dota closed.\(off)", true)
+        guard i.on else { return "\(what). Turned on, Rebuild shaders builds its cache (about \(size), about \(minutes) min with Dota closed)." }
+        let first = i.mainReady ? "" : " after the shader caches"
+        return "\(what): Rebuild shaders builds it\(first) (about \(size), about \(minutes) min with Dota closed). Until then the game starts on MoltenVK."
     case .built(let bytes):
         let built = "Cache built (\(byteText(bytes)))."
-        if !i.on { return ("\(built) Off: the game runs on MoltenVK.", false) }
-        if i.viaSteamOption { return ("\(built) On: Dota 2 starts on KosmicKrisp from this window.", false) }
-        if let known = launchOptionStatusText(i.launchOption, fallback: "the game starts on MoltenVK") { return ("\(built) \(known)", false) }
-        return ("\(built) On, through Steam's launch option only; without it the game starts on MoltenVK.", false)
+        if !i.on { return "\(built) Off: the game runs on MoltenVK." }
+        if i.viaSteamOption { return "\(built) On: Dota 2 starts on KosmicKrisp from this window." }
+        if let known = launchOptionStatusText(i.launchOption, fallback: "the game starts on MoltenVK") { return "\(built) \(known)" }
+        return "\(built) On, through Steam's launch option only; without it the game starts on MoltenVK."
     }
 }
 
-/// "Build the KosmicKrisp cache" when it cannot start now: Dota runs, other work runs, the MoltenVK caches are not
-/// ready, or the disk is short (`free`: bytes free on the data folder's volume; nil: unknown, not refused). nil: the
-/// confirmation comes next.
-func kosmicKrispBuildHelp(busy: Bool, gameRunning: Bool, mainReady: Bool, free: Int?, need: Int) -> HelpText? {
-    if gameRunning || busy {
-        var steps: [String] = []
-        if gameRunning { steps.append("Quit Dota 2.") }
-        if busy { steps.append("Wait until the work shown in the window has finished.") }
-        steps.append("Press Build the KosmicKrisp cache again.")
-        return HelpText(title: gameRunning ? "Quit Dota 2 first" : "Other work is running",
-                        intro: "The KosmicKrisp cache is built with Dota 2 closed and no other shader work running.", steps: steps)
-    }
-    if !mainReady {
-        return HelpText(title: "Build the shader caches first",
-                        intro: "The KosmicKrisp cache is made from the pipelines of the app's shader caches.",
-                        steps: ["Press Rebuild shaders and wait until it has finished.", "Press Build the KosmicKrisp cache again."])
-    }
-    if let free = free, free < need {
-        return HelpText(title: "Not enough free disk space",
-                        intro: "Building the KosmicKrisp cache needs about \(byteText(need)) free on the disk of the app's data folder; \(byteText(free)) are free.",
-                        steps: ["Free \(byteText(need - free)) or more.", "Press Build the KosmicKrisp cache again."])
-    }
-    return nil
+/// The window's text line while nothing else is said and the KosmicKrisp cache is due (the option on, not built or out
+/// of date): what Rebuild shaders does now. nil: not due.
+func kosmicKrispDueLine(_ due: (due: Bool, heldBack: Bool), cache: KosmicKrispCache, pipelines: Int) -> String? {
+    guard due.due else { return nil }
+    var what = "The KosmicKrisp cache is not built"
+    if case .stale(let why) = cache { what = "The KosmicKrisp cache is out of date (\(why))" }
+    let again = due.heldBack ? " Its last build failed." : ""
+    return "\(what).\(again) Rebuild shaders builds it, about \(kosmicKrispMinutes(pipelines: pipelines)) min."
 }
 
-/// The confirmation before the build: its size, its length, that it runs with Dota closed. "Not now" is the default.
-func kosmicKrispBuildConfirmation(pipelines: Int, stale: String?) -> ConfirmText {
-    let (keep, need) = kosmicKrispBytes(pipelines: pipelines)
-    let old = stale.map { " It replaces the cache built earlier (\($0))." } ?? ""
-    let body = "This compiles the \(grouped3(pipelines)) pipelines of the installed shader caches for KosmicKrisp, about " +
-        "\(kosmicKrispMinutes(pipelines: pipelines)) minutes on an M4 Pro with Dota 2 closed.\(old)\n\n" +
-        "It keeps about \(byteText(keep)) on this Mac (the app's data folder; Remove the shader caches removes it) and needs " +
-        "about \(byteText(need)) free while it runs. Starting Dota 2 stops it; what is compiled is kept."
-    return ConfirmText(title: "Build the KosmicKrisp cache?", body: body, confirm: "Build", cancel: "Not now")
+/// The row's status dot (owner, 2026-12-02, as the window's status rows): on, green when the next start through Steam
+/// uses it, orange when the game would start on MoltenVK (the Shader Cache row's words, kosmicKrispStatusRow); off or
+/// unavailable (no game), grey.
+func kosmicKrispStatusLight(_ i: KosmicKrispInputs) -> Bool? {
+    guard i.gameFound, i.on else { return nil }
+    return kosmicKrispStatusRow(i).ok
 }
+
+/// Whether a build removes Mesa's cache folder of this driver first: only a rebuild of a built cache (Rebuild shaders with
+/// nothing due, the option on; until 2026-12-02 the row's "Rebuild the KosmicKrisp cache"), otherwise the replay would only hit the cache and measure nothing. An out-of-date
+/// cache or a stopped build keeps it: the build goes on from what Mesa wrote.
+func kosmicKrispBuildStartsFresh(_ cache: KosmicKrispCache) -> Bool {
+    if case .built = cache { return true }
+    return false
+}
+
+/// The build's phases for its one overall percent: the derivation (about 65 s on an M4 Pro, 2026-12-02 launcher.log;
+/// none when the build goes on from a database derived before) and the replay (`kosmicKrispMinutes` less the
+/// derivation), in expected seconds.
+let kosmicKrispDeriveSeconds: Double = 75
+func kosmicKrispPhaseSeconds(pipelines: Int, derive: Bool) -> [Double] {
+    [derive ? kosmicKrispDeriveSeconds : 0, 5.8 * 60 * Double(max(pipelines, 1)) / 349_971]
+}
+
+/// The replay's own fraction: the growth of Mesa's cache since the build began (`baseBytes`: the folder's size when the
+/// build's work folder was made, kept there for a build that goes on) against a whole cache for the list (`keep`), or the
+/// time against the expected time when that is more (a cache kept from before is mostly hits: it grows little). Not the
+/// folder's size against `keep`: an out-of-date cache kept after a Dota update is already about `keep` and showed 99% from
+/// the start of a replay of an hour (2026-12-03).
+func kosmicKrispReplayOwn(bytes: Int, baseBytes: Int, keep: Int, elapsed: Double, expected: Double) -> Double {
+    let grown = Double(max(bytes - baseBytes, 0)) / Double(max(keep, 1))
+    return min(max(grown, timedOwn(elapsed: elapsed, expected: expected)), 0.99)
+}
+
+/// The count in the replay's line, from its fraction (the replay prints no count with this driver): never the whole list
+/// while it runs.
+func kosmicKrispReplayCount(own: Double, total: Int) -> Int { min(max(Int(own * Double(total)), 0), max(total - 1, 0)) }
 
 /// 1,234,567 (Foundation only: the window's own formatter is in main.swift).
 func grouped3(_ n: Int) -> String {
@@ -667,10 +815,20 @@ func grouped3(_ n: Int) -> String {
     return out
 }
 
-/// The text line after the build.
-func kosmicKrispNotice(failure: String?, seconds: Int, bytes: Int) -> String {
+/// The text line after the build (`before`: the line of the shader work that ran first in the same work, which then
+/// leads: "Shaders rebuilt in 712 s; KosmicKrisp cache built in 8 min (290 MB).").
+func kosmicKrispNotice(failure: String?, seconds: Int, bytes: Int, before: String? = nil) -> String {
+    let own = kosmicKrispOwnNotice(failure: failure, seconds: seconds, bytes: bytes)
+    guard let before = before, !before.isEmpty else { return own }
+    let lead = before.hasSuffix(".") ? String(before.dropLast()) : before
+    // "Building ..." reads on in lower case; a name ("KosmicKrisp ...") keeps its capital
+    let firstWord = own.prefix { $0 != " " }
+    let joined = firstWord.dropFirst().contains { $0.isUppercase } ? own : own.prefix(1).lowercased() + own.dropFirst()
+    return "\(lead); \(joined)"
+}
+private func kosmicKrispOwnNotice(failure: String?, seconds: Int, bytes: Int) -> String {
     guard let failure = failure else {
-        return "KosmicKrisp cache built in \(max(1, (seconds + 30) / 60)) min (\(byteText(bytes))). Tick Use KosmicKrisp to start on it."
+        return "KosmicKrisp cache built in \(max(1, (seconds + 30) / 60)) min (\(byteText(bytes)))."
     }
     if failure == gameStartedDuringWork { return "Building the KosmicKrisp cache stopped: Dota 2 was started. What was compiled is kept." }
     if failure == "stopped" { return "Building the KosmicKrisp cache stopped. What was compiled is kept." }
@@ -689,6 +847,95 @@ func kosmicKrispManifest(driver: String) -> String {
     return "{\n    \"ICD\": {\n        \"api_version\": \"1.4.368\",\n        \"library_path\": \"\(escaped)\"\n    },\n    \"file_format_version\": \"1.0.1\"\n}\n"
 }
 
+
+// MARK: - Apple's Metal cache per driver (KosmicKrisp.swift, "Apple's Metal cache per driver")
+
+// Both drivers fill the same Apple Metal cache folder for Dota (one per bundle identifier, at most 1 GiB of function
+// entries, least recently used removed first: FINDINGS 2026-11-27), so a KosmicKrisp build or game evicts MoltenVK's
+// entries and the reverse. The app keeps one folder per driver (default chosen 2026-12-02, as the shader-quality flip
+// keeps one per level): the other driver's waits in caches/kosmickrisp/metal-<driver>/, and a marker says whose folder
+// is live (none: MoltenVK's, as before the option existed).
+
+enum MetalDriver: String, Equatable, CaseIterable {
+    case moltenVK = "mvk", kosmicKrisp = "kk"
+    var name: String { self == .moltenVK ? "MoltenVK" : "KosmicKrisp" }
+}
+
+/// The live folder's driver from the marker's text (caches/kosmickrisp/metal-live.txt); no marker or anything else:
+/// MoltenVK's.
+func metalLiveDriver(_ marker: String?) -> MetalDriver {
+    marker?.trimmingCharacters(in: .whitespacesAndNewlines) == MetalDriver.kosmicKrisp.rawValue ? .kosmicKrisp : .moltenVK
+}
+
+/// The folder that rests live between starts and work: the one a start by Steam would use. KosmicKrisp's only while
+/// its switch is on in an app that carries it, its cache is built and Steam's launch option starts this app (or cannot
+/// be read); MoltenVK's otherwise (a start by Steam then runs MoltenVK). The start paths and the work put the other one
+/// in place when they need it.
+func metalRestingDriver(kosmicKrispOn: Bool, present: Bool, built: Bool, launchOption: LaunchOptionState) -> MetalDriver {
+    kosmicKrispOn && present && built && [.set, .unknown].contains(launchOption) ? .kosmicKrisp : .moltenVK
+}
+
+/// The folder a start of the game asked for from the window (Steam's Play through steam://) needs: MoltenVK's when the
+/// game is sure to start on it (KosmicKrisp off or not in this app, or Steam's launch option known not to start this
+/// app); nil when Steam's launch option starts this app (or cannot be read): that start decides (launch-option mode,
+/// kosmicKrispRunFolder) and puts its folder in place itself.
+func metalDriverForWindowStart(kosmicKrispOn: Bool, present: Bool, launchOption: LaunchOptionState) -> MetalDriver? {
+    guard kosmicKrispOn && present else { return .moltenVK }
+    switch launchOption {
+    case .set, .unknown: return nil
+    case .notSet, .otherCommand, .otherCopy: return .moltenVK
+    }
+}
+
+/// A swap of the live folder, written before its first move (caches/kosmickrisp/metal-swap.txt) and removed at its end,
+/// so a swap cut half-way (the app killed, the power gone) is finished at the next start: from whose folder to whose,
+/// and whether the live folder and the kept one of `to` existed when it began.
+struct MetalSwapRecord: Equatable {
+    var from: MetalDriver, to: MetalDriver
+    var hadLive: Bool, hadKept: Bool
+    var text: String { "from=\(from.rawValue) to=\(to.rawValue) live=\(hadLive ? 1 : 0) kept=\(hadKept ? 1 : 0)\n" }
+    static func parse(_ text: String?) -> MetalSwapRecord? {
+        guard let text = text else { return nil }
+        let f = kosmicKrispStampParse(text)
+        guard let from = f["from"].flatMap(MetalDriver.init(rawValue:)), let to = f["to"].flatMap(MetalDriver.init(rawValue:)), from != to,
+              let live = f["live"], let kept = f["kept"], ["0", "1"].contains(live), ["0", "1"].contains(kept) else { return nil }
+        return MetalSwapRecord(from: from, to: to, hadLive: live == "1", hadKept: kept == "1")
+    }
+}
+
+enum MetalSwapStep: Equatable {
+    case liveToKept     // the live folder (`from`'s) to caches/kosmickrisp/metal-<from>
+    case removeLive     // a live folder made meanwhile (by macOS, between a cut swap and now) before `to`'s goes in
+    case keptToLive     // caches/kosmickrisp/metal-<to> to the live place
+    case commit         // the marker says `to`, the record goes
+}
+
+/// The steps of a swap from where the folders are now (`live`, `keptFrom`, `keptTo`: whether each exists): a new swap
+/// (nothing moved; `keptFrom` absent) and a swap cut after any step give the remaining steps, so running them again
+/// finishes it. The moves are renames on one volume (the data folder and Apple's cache are both on the user's).
+func metalSwapSteps(_ r: MetalSwapRecord, live: Bool, keptFrom: Bool, keptTo: Bool) -> [MetalSwapStep] {
+    var steps: [MetalSwapStep] = []
+    var liveNow = live
+    if r.hadLive && live && !keptFrom { steps.append(.liveToKept); liveNow = false } // `from`'s folder is still live
+    if r.hadKept && keptTo {
+        if liveNow { steps.append(.removeLive) } // made after `from`'s left: not `from`'s, and `to`'s replaces it
+        steps.append(.keptToLive)
+    }
+    steps.append(.commit)
+    return steps
+}
+
+/// The window's line when the switch could not put the resting folder in place (the next start or work tries again).
+func metalSwapNotice(_ want: MetalDriver, failure: String) -> String {
+    "Apple's Metal cache stays on the other driver's folder for now (\(failure)); the next start or shader work puts \(want.name)'s in place."
+}
+
+/// The Metal Cache row with KosmicKrisp in the app: whose folder is live, and that the other one is kept.
+func metalStatusText(present: Bool, live: MetalDriver, otherKept: Bool) -> String {
+    let other: MetalDriver = live == .moltenVK ? .kosmicKrisp : .moltenVK
+    let kept = otherKept ? "; \(other.name)'s kept aside" : ""
+    return (present ? "present, \(live.name)'s" : "empty (\(live.name)'s)") + kept
+}
 
 // MARK: - The start through Steam's launch option (KosmicKrisp and the text libraries; game-launch)
 
@@ -714,8 +961,6 @@ func gameLaunchArguments(launcher: String, game: String, shim: String?, librarie
     [launcher, game, shim ?? "-", libraries ?? "-"] + arguments
 }
 
-/// The options that need Steam's launch option.
-enum LaunchOptionFeature { case kosmicKrisp, textLibs }
 
 // MARK: - Steam's launch option, read (never written; Core.swift, steamLaunchOptionState, reads the files)
 
@@ -918,43 +1163,177 @@ func launchOptionStatusText(_ s: LaunchOptionState, fallback: String) -> String?
     }
 }
 
-/// The steps for the launch option (shown when an option is turned on in a window that Steam did not start, and by the
-/// row's "?" button), in each row's words. `executable`: this app's program, as Steam must
-/// start it. One launch option serves both options. `state`: what Steam's settings say now (the intro says it when known).
-func launchOptionGuide(_ option: LaunchOptionFeature, executable: String, state: LaunchOptionState = .unknown) -> HelpText {
-    let title: String, what: String, start: String, back: String
-    switch option {
-    case .kosmicKrisp:
-        title = "KosmicKrisp needs Steam's launch option"
-        what = "the driver"
-        start = "With Use KosmicKrisp ticked and its cache built, it starts on KosmicKrisp; otherwise on MoltenVK."
-        back = "Back to MoltenVK: untick Use KosmicKrisp."
-    case .textLibs:
-        title = "The optimised text libraries need Steam's launch option"
-        what = "the libraries"
-        start = "With Use the optimised text libraries ticked, it starts with them; otherwise with its own."
-        back = "Back to the game's own text libraries: untick Use the optimised text libraries."
-    }
-    let known: String, ask: String
+/// The steps for Steam's launch option, one sheet for KosmicKrisp, the text libraries and the launch settings (since
+/// 2026-12-02 shorter and shared): shown by each row's "?" button, when an option is turned on in a window Steam did
+/// not start, and once by itself (launchOptionGuideAutoShow). `executable`: this app's program, as Steam must start it;
+/// `state`: what Steam's settings say now (the first line says it when known). "Done, it's set" records the user's word
+/// (launchOptionConfirmedKey); "Later" only closes it.
+func launchOptionGuide(executable: String, state: LaunchOptionState = .unknown) -> HelpText {
+    let known: String
     switch state {
-    case .set: known = "Steam's launch option is set. "; ask = "The steps, for reference:"
-    case .otherCopy: known = "Steam's launch option starts another copy of the app. "; ask = "Set it once for this copy:"
-    case .notSet: known = "Steam's launch option is not set yet. "; ask = "Set it once:"
-    case .otherCommand: known = "Steam's launch option holds another command. "; ask = "Set it once:"
-    case .unknown: known = ""; ask = "Set it once:"
+    case .set: known = "Steam's launch option is set. "
+    case .otherCopy: known = "Steam's launch option starts another copy of the app; set it for this one. "
+    case .notSet: known = "Steam's launch option is not set yet. "
+    case .otherCommand: known = "Steam's launch option holds another command. "
+    case .unknown: known = ""
     }
-    return HelpText(title: title,
-                    intro: "\(known)The app has to start the game itself to give it \(what), and it can only do that when Steam starts the app. \(ask)",
-                    steps: ["In Steam, right-click Dota 2 and choose Properties, then General.",
-                            "Under Launch Options, enter (with the quotes): \"\(executable)\" %command%",
-                            "Start Dota 2 as usual (Steam's Play, or Play in this window). \(start)",
-                            "\(back) The launch option can stay, or clear the field."],
-                    copyText: launchOptionText(executable: executable))
+    return HelpText(title: "Set Steam's launch option once",
+                    intro: "\(known)KosmicKrisp, the text libraries and the launch settings work only when Steam starts the game through this app.",
+                    steps: ["In Steam, right-click Dota 2 > Properties > General > Launch Options.",
+                            "Paste this line there (Copy puts it on the clipboard):"],
+                    copyText: launchOptionText(executable: executable), okTitle: "Done, it's set", laterTitle: "Later")
+}
+
+/// UserDefaults: the guide was shown once by itself (launchOptionGuideAutoShow), and the user answered "Done, it's set".
+let launchOptionGuideShownKey = "launchOptionGuideShown"
+let launchOptionConfirmedKey = "launchOptionConfirmed"
+
+/// Whether the window shows the guide by itself now: once ever (`shown` records it), at an opening of a version with the
+/// launch settings, only when Steam's settings do not already say this app is set, and not in a window Steam started
+/// through the launch option (it is set then) or in the preview.
+func launchOptionGuideAutoShow(shown: Bool, state: LaunchOptionState, viaSteamOption: Bool, preview: Bool) -> Bool {
+    !shown && !preview && !viaSteamOption && state != .set
+}
+
+/// Whether turning an option on (KosmicKrisp, the text libraries, a launch setting) shows the launch option's steps:
+/// only in a window Steam did not start, and only while the launch option is not known to be set (Steam's file says
+/// so, or the user answered "Done, it's set"; launchOptionEffective). Until 2026-12-02 the two experimental switches
+/// showed them at every turn on.
+func launchOptionGuideOnSwitch(on: Bool, viaSteamOption: Bool, state: LaunchOptionState) -> Bool {
+    on && !viaSteamOption && state != .set
+}
+
+/// The state the rows go by: the user's "Done, it's set" counts as set while Steam's files cannot be read; a reading
+/// of not set, another command or another copy wins over it (Steam's file is the truth when it can be read).
+func launchOptionEffective(_ s: LaunchOptionState, confirmed: Bool) -> LaunchOptionState { s == .unknown && confirmed ? .set : s }
+
+/// `-threads <n>` in Steam's own launch options (anywhere in the text), for the launch settings' note; nil: none.
+func steamOptionThreads(_ options: String) -> Int? {
+    let words = shellWords(options)
+    guard let i = words.firstIndex(of: "-threads"), i + 1 < words.count else { return nil }
+    return Int(words[i + 1])
 }
 
 /// What goes into Steam's Launch Options field: this app's program in quotes (its path has spaces), then Steam's
 /// placeholder for the game's own command.
 func launchOptionText(executable: String) -> String { "\"\(executable)\" %command%" }
+
+// MARK: - Launch settings (LaunchSettings.swift; owner's decision 2026-12-02)
+
+// Plain Steam launch options and console variables the app adds to the game's command when Steam starts the app through
+// its launch option (the same condition as KosmicKrisp and the text libraries). Every one is off by default. This
+// partly reverses the removal of the app's launch settings on 2026-11-25: none is presented as an FPS gain unless
+// FINDINGS measured it.
+
+struct LaunchSettings: Equatable {
+    var metalHUD = false         // MTL_HUD_ENABLED=1 in the game's environment
+    var novid = false            // -novid
+    var threads = 0              // -threads <n>; 0: unset (the game decides)
+    var prewarmPanorama = false  // -prewarm_panorama
+    var console = false          // -console
+    var anyOn: Bool { self != LaunchSettings() }
+}
+
+/// One switch row: its UserDefaults key, label, the arguments it adds and the line under it (L4's table), top to bottom.
+struct LaunchSwitch: Equatable {
+    let key: String, title: String, adds: [String], description: String
+}
+
+// Only switches the game has (FINDINGS 2026-12-02, "Launch switches checked again on build 6999": the hash of each
+// switch's name is a constant in a game library). The owner's "Still main menu" (+map_enable_background_maps 0) and
+// "Prewarm" (-prewarm) were removed the same day: neither is in any library of build 6999 (nor of 6988, FINDINGS
+// 2026-11-25). The Metal HUD is first (owner, 2026-12-02).
+let launchThreadsKey = "launchThreads"
+let launchSwitches: [LaunchSwitch] = [
+    LaunchSwitch(key: "launchMetalHUD", title: "Metal HUD", adds: [],
+                 description: "Apple's FPS and GPU overlay. Read at game start: restart the game to change it."),
+    LaunchSwitch(key: "launchNovid", title: "Skip the intro video", adds: ["-novid"], description: "Starts without Valve's intro video."),
+    LaunchSwitch(key: "launchPrewarmPanorama", title: "Prewarm the interface", adds: ["-prewarm_panorama"],
+                 description: "Passed to the game as is; its effect was not measured."),
+    LaunchSwitch(key: "launchConsole", title: "Developer console", adds: ["-console"], description: "Turns on the game's developer console."),
+]
+
+/// The settings from their keys (UserDefaults' values, read by the caller: `bool(key)`, `int(launchThreadsKey)`).
+func launchSettings(bool: (String) -> Bool, threads: Int) -> LaunchSettings {
+    LaunchSettings(metalHUD: bool("launchMetalHUD"), novid: bool("launchNovid"), threads: max(0, threads),
+                   prewarmPanorama: bool("launchPrewarmPanorama"), console: bool("launchConsole"))
+}
+
+/// The game threads popup: "Unset" (the game decides), then 1 to the Mac's logical CPU count; 8 is marked as the
+/// measured one (FINDINGS 2026-11-30 and 2026-12-01: about +1.5% average FPS, the 1% low not resolved). Item i (i >= 1) is i threads.
+func launchThreadsChoices(logicalCPUs: Int) -> [String] {
+    ["Unset"] + (1...max(1, logicalCPUs)).map { $0 == 8 ? "8 (measured)" : String($0) }
+}
+
+let launchThreadsTitle = "Game threads"
+/// The line under the popup; `steam`: a -threads value in Steam's own options (the app's choice replaces it).
+func launchThreadsDescription(stockThreads: Int = 11, steam: Int?) -> String {
+    let base = "Worker threads for the game. Unset: the game decides (\(stockThreads) here). Best measured: 8 (about 1.5% more FPS)."
+    guard let steam = steam else { return base }
+    return base + " Steam's options hold -threads \(steam); a choice here replaces it."
+}
+
+/// The arguments the settings add, in a fixed order (the Metal HUD is an environment variable, launchSettingsEnvironment).
+func launchSettingsArguments(_ s: LaunchSettings) -> [String] {
+    var out: [String] = []
+    if s.novid { out.append("-novid") }
+    if s.threads > 0 { out += ["-threads", String(s.threads)] }
+    if s.prewarmPanorama { out.append("-prewarm_panorama") }
+    if s.console { out.append("-console") }
+    return out
+}
+
+/// What the game's process gets in its environment (set by the app just before it becomes the game; nothing else).
+func launchSettingsEnvironment(_ s: LaunchSettings) -> [String: String] { s.metalHUD ? ["MTL_HUD_ENABLED": "1"] : [:] }
+
+/// The game's arguments with the settings: Steam's own first, as they came; a flag Steam's options already hold is not
+/// added twice (a console variable: the variable, whatever its value there); the app's -threads replaces a -threads in
+/// Steam's options (with its value).
+func mergeLaunchArguments(_ steam: [String], _ s: LaunchSettings) -> [String] {
+    var args = steam
+    if s.threads > 0, let i = args.firstIndex(of: "-threads") {
+        let hasValue = i + 1 < args.count && Int(args[i + 1]) != nil
+        args.removeSubrange(i...(hasValue ? i + 1 : i))
+    }
+    let ours = launchSettingsArguments(s)
+    var i = 0
+    while i < ours.count {
+        let flag = ours[i]
+        let width = flag == "-threads" || flag.hasPrefix("+") ? 2 : 1
+        if !args.contains(flag) { args += ours[i..<min(i + width, ours.count)] }
+        i += width
+    }
+    return args
+}
+
+/// Steam's command with the settings: its program first, then mergeLaunchArguments. A command that starts with neither
+/// dota.sh nor the game binary (steamGameCommand) is left as it came.
+func launchCommandWithSettings(_ command: [String], _ s: LaunchSettings) -> [String] {
+    guard s.anyOn, steamGameCommand(command) != nil, let program = command.first else { return command }
+    return [program] + mergeLaunchArguments(Array(command.dropFirst()), s)
+}
+
+/// The group's note.
+let launchSettingsNote = "Added to the game's command when Steam starts it through this app's launch option. All off by default."
+
+/// The group's status line and dot: nothing on: grey; on with the launch option set (or confirmed): green; on without it: orange.
+func launchSettingsStatus(anyOn: Bool, state: LaunchOptionState) -> (text: String, ok: Bool?) {
+    guard anyOn else { return ("None on: the game starts with Steam's options only.", nil) }
+    switch state {
+    case .set: return ("On. The next start through Steam uses them.", true)
+    case .unknown: return ("On, through Steam's launch option only (press ? for the steps).", false)
+    case .otherCopy: return ("On, but Steam's launch option starts another copy of the app (press ? for this copy's command).", false)
+    case .notSet: return ("On, but Steam's launch option is not set (press ? for the steps); the game starts without them.", false)
+    case .otherCommand: return ("On, but Steam's launch option holds another command (press ? for the steps); the game starts without them.", false)
+    }
+}
+
+/// The log line at a start through the launch option; nil: nothing added.
+func launchSettingsLog(_ s: LaunchSettings) -> String? {
+    guard s.anyOn else { return nil }
+    let env = launchSettingsEnvironment(s).map { "\($0.key)=\($0.value)" }.sorted()
+    return "launch settings: " + (launchSettingsArguments(s) + env).joined(separator: " ")
+}
 
 // MARK: - The text libraries (experimental; TextLibs.swift)
 
@@ -964,7 +1343,8 @@ let textLibsKey = "textLibs"
 
 /// The game files (game/bin/osx64) the libraries were checked against (known.txt; src/textlibs/verify.sh checks and
 /// lists the same ones): the text libraries Valve ships, the GLib libraries they link, and Panorama's library that loads
-/// them. Any of them changed: the option is off until the app is updated.
+/// them. Any of them changed: the app checks its libraries against the changed files itself (textLibsSelfCheckPlan);
+/// off when they are not compatible or this copy of the app cannot check them.
 let textLibsGameFiles = ["libharfbuzz.dylib", "libfontconfig.dylib", "libfreetype.dylib", "libpango-1.0.dylib",
                          "libpangoft2-1.0.dylib", "libglib-2.0.dylib", "libgobject-2.0.dylib", "libgmodule-2.0.dylib",
                          "libgthread-2.0.dylib", "libpanorama_text_pango.dylib"]
@@ -1007,25 +1387,229 @@ func textLibsKnownParse(_ text: String) -> [String: String] {
     return known
 }
 
-/// How the game's files compare with known.txt.
-enum TextLibsMatch: Equatable { case matches, differs(String), unknown }
+/// Panorama's text layer: Valve's library that calls the text libraries. The app does not replace it.
+let textLibsPanoramaFile = "libpanorama_text_pango.dylib"
+/// The GLib libraries the text libraries link; the app does not replace them either (they stay the game's).
+let textLibsGLibFiles = ["libglib-2.0.dylib", "libgobject-2.0.dylib", "libgmodule-2.0.dylib", "libgthread-2.0.dylib"]
+
+/// How the game's files compare with known.txt, and what the app's own check (TextLibs.swift) made of a difference.
+/// The file named is the first that differs, in textLibsGameFiles order.
+enum TextLibsMatch: Equatable {
+    case matches                      // the files are the ones known.txt lists
+    case accepted(String, String)     // a file differs and the app's own check passed for this build: "symbols" or "gate"
+    case due(String)                  // a file differs and the app's gate has not run on this build of the game yet
+    case checking(String)             // the gate runs now
+    case incompatible(String, String) // a file differs and the app's own check failed: why
+    case differs(String)              // a file differs and this copy of the app cannot check it (it carries no gate)
+    case unknown                      // the files or known.txt could not be read
+
+    /// Whether the game may start with the app's libraries.
+    var usable: Bool {
+        switch self { case .matches, .accepted: return true; default: return false }
+    }
+}
 
 /// `known`: known.txt parsed (nil: not readable). `game`: the SHA-256 of each game file there is (a missing file is
-/// absent; nil: the game folder or one of its files could not be read). The first of textLibsGameFiles that differs or
-/// is missing names the change; a list without all of them, or anything unreadable, is unknown.
+/// absent; nil: the game folder or one of its files could not be read). The files that differ or are missing, in
+/// textLibsGameFiles order (empty: all as known); nil: a list without all of them, or anything unreadable.
+func textLibsChangedFiles(known: [String: String]?, game: [String: String]?) -> [String]? {
+    guard let known = known, let game = game, textLibsGameFiles.allSatisfy({ known[$0] != nil }) else { return nil }
+    return textLibsGameFiles.filter { game[$0]?.lowercased() != known[$0] }
+}
+
+/// known.txt alone: matches, the first file that differs, or unknown (the app's own check comes after it).
 func textLibsMatch(known: [String: String]?, game: [String: String]?) -> TextLibsMatch {
-    guard let known = known, let game = game, textLibsGameFiles.allSatisfy({ known[$0] != nil }) else { return .unknown }
-    for name in textLibsGameFiles where game[name]?.lowercased() != known[name] { return .differs(name) }
-    return .matches
+    guard let changed = textLibsChangedFiles(known: known, game: game) else { return .unknown }
+    return changed.first.map { .differs($0) } ?? .matches
+}
+
+/// What the app checks itself when the game's files differ from known.txt (a Dota update changed them).
+enum TextLibsSelfCheck: Equatable {
+    case none        // nothing differs, or the files could not be read
+    case symbols     // only Panorama's text layer changed: what it imports against what the app's libraries export
+    case gate        // a library the app replaces or links changed: the symbol checks, then the gate's behaviour checks
+    case unavailable // as gate, but this copy of the app carries no gate (Contents/Helpers/textlibs-gate)
+}
+
+/// Only libpanorama_text_pango changed: the nine libraries it runs with are the ones the gate compared, so the gate's
+/// result stands and only what the new file asks of them is new (its imports). Anything else changed: the gate's
+/// comparison itself is out of date and runs again.
+func textLibsSelfCheckPlan(_ changed: [String]?, gateAvailable: Bool) -> TextLibsSelfCheck {
+    guard let changed = changed, !changed.isEmpty else { return .none }
+    if changed == [textLibsPanoramaFile] { return .symbols }
+    return gateAvailable ? .gate : .unavailable
+}
+
+/// One outcome of the app's own check, kept in the data folder (textlibs/checked.txt) so it runs once per build of the
+/// game: one tab-separated line "<key> pass|fail <symbols|gate> <date> <detail>".
+struct TextLibsCheckRecord: Equatable {
+    var key: String
+    var passed: Bool
+    var kind: String
+    var date: String
+    var detail: String
+}
+
+/// Bumped when what the check compares changes, so earlier outcomes are not taken for the new check.
+let textLibsCheckVersion = 1
+
+/// The record's key: the game's ten files and the app's libraries (SHA-256 each) and the check's version. Another build
+/// of the game, other libraries in the app or another check: another key.
+func textLibsCheckKey(game: [String: String], ours: [String: String]) -> String {
+    let g = textLibsGameFiles.map { "\($0)=\(game[$0]?.lowercased() ?? "-")" }.joined(separator: " ")
+    let o = ours.keys.sorted().map { "\($0)=\(ours[$0]!.lowercased())" }.joined(separator: " ")
+    return sha16(text: "textlibs-check \(textLibsCheckVersion)\n\(g)\n\(o)\n")
+}
+
+func textLibsRecordsParse(_ text: String?) -> [String: TextLibsCheckRecord] {
+    var records: [String: TextLibsCheckRecord] = [:]
+    for line in (text ?? "").split(separator: "\n") {
+        let f = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
+        guard f.count == 5, f[0].count == 16, f[1] == "pass" || f[1] == "fail", f[2] == "symbols" || f[2] == "gate" else { continue }
+        records[f[0]] = TextLibsCheckRecord(key: f[0], passed: f[1] == "pass", kind: f[2], date: f[3], detail: f[4])
+    }
+    return records
+}
+
+/// The file with `record` added (in place of an earlier one with its key); the last `keep` lines are kept.
+func textLibsRecordsText(_ existing: String?, adding record: TextLibsCheckRecord, keep: Int = 16) -> String {
+    let flat = { (s: String) in s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") }
+    let line = [record.key, record.passed ? "pass" : "fail", record.kind, flat(record.date), flat(record.detail)].joined(separator: "\t")
+    var lines = (existing ?? "").split(separator: "\n").map(String.init)
+        .filter { !$0.hasPrefix(record.key + "\t") && textLibsRecordsParse($0).count == 1 }
+    lines.append(line)
+    return lines.suffix(keep).joined(separator: "\n") + "\n"
+}
+
+/// The match after the app's own check: `changed` as textLibsChangedFiles gave it, `record` the outcome kept for this
+/// key (nil: none yet), `running` while the gate runs.
+func textLibsMatchAfterCheck(changed: [String], plan: TextLibsSelfCheck, record: TextLibsCheckRecord?, running: Bool) -> TextLibsMatch {
+    guard let first = changed.first else { return .matches }
+    if plan == .unavailable { return .differs(first) }
+    if let r = record { return r.passed ? .accepted(first, r.kind) : .incompatible(first, r.detail) }
+    return running ? .checking(first) : .due(first)
+}
+
+/// Whether the window starts the gate now: it is due, the option is on (off, nothing would use it), Dota 2 is closed and
+/// no work runs (the gate takes a few CPU-seconds under Rosetta).
+func textLibsGateDue(_ match: TextLibsMatch?, on: Bool, gameRunning: Bool, busy: Bool) -> Bool {
+    guard case .due? = match else { return false }
+    return on && !gameRunning && !busy
+}
+
+/// The symbol checks (TextLibs.swift reads the images with MachO.swift). `carried`: the libraries the app carries;
+/// `ours`: those of them that could be read; `panorama`: the game's libpanorama_text_pango (nil: not readable); `game`:
+/// the game's own copies of the carried libraries and its GLib libraries, for the gate's checks (nil: only Panorama's).
+/// `problems` empty: compatible as far as names go; `facts`: what was checked, for the log.
+func textLibsSymbolCheck(carried: [String], ours: [String: MachOImage], panorama: MachOImage?,
+                         game: [String: MachOImage]?) -> (problems: [String], facts: [String]) {
+    func names(_ s: [String]) -> String {
+        let sorted = s.sorted()
+        return sorted.prefix(5).joined(separator: ", ") + (sorted.count > 5 ? " and \(sorted.count - 5) more" : "")
+    }
+    var problems: [String] = [], facts: [String] = []
+    let readable = carried.filter { ours[$0] != nil }
+    for lib in carried where ours[lib] == nil { problems.append("the app's \(lib) could not be read") }
+    if let p = panorama {
+        if !p.twoLevel { problems.append("\(textLibsPanoramaFile) is not linked two-level, so which library each of its names comes from is unknown") }
+        let family = ["libharfbuzz", "libfontconfig", "libfreetype", "libpango", "libglib", "libgobject", "libgmodule", "libgthread"]
+        for d in p.dylibs where family.contains(where: { d.leaf.hasPrefix($0) }) && !textLibsGameFiles.contains(d.leaf) {
+            problems.append("\(textLibsPanoramaFile) loads \(d.leaf), which the app's check does not know")
+        }
+        var counts: [String] = []
+        var total = 0
+        for lib in readable {
+            let o = ours[lib]!
+            if let d = p.dylibs.first(where: { $0.leaf == lib }), let id = o.id, d.compatibilityVersion > id.currentVersion {
+                problems.append("\(textLibsPanoramaFile) needs \(lib) of compatibility version \(d.compatibilityVersion), the app's is \(id.currentVersion)")
+            }
+            let wanted = Set(p.imports.filter { $0.library == lib }.map(\.name))
+            let missing = wanted.subtracting(o.exports)
+            if !missing.isEmpty { problems.append("the app's \(lib) does not export \(missing.count) of the \(wanted.count) names \(textLibsPanoramaFile) imports from it: \(names(Array(missing)))") }
+            if !wanted.isEmpty { counts.append("\(wanted.count) from \(textLibsDisplayName(lib))") }
+            total += wanted.count
+        }
+        facts.append("\(textLibsPanoramaFile) imports \(total) names from the app's libraries (\(counts.isEmpty ? "none" : counts.joined(separator: ", ")))")
+    } else {
+        problems.append("\(textLibsPanoramaFile) could not be read as an x86_64 library")
+    }
+    if let game = game {
+        var same = 0
+        for lib in readable {
+            guard let g = game[lib] else { problems.append("the game's \(lib) could not be read as an x86_64 library"); continue }
+            let o = ours[lib]!.exports
+            let lacking = g.exports.subtracting(o), extra = o.subtracting(g.exports)
+            if lacking.isEmpty && extra.isEmpty { same += 1; continue }
+            var what: [String] = []
+            if !lacking.isEmpty { what.append("lacks \(lacking.count) the game's copy exports (\(names(Array(lacking))))") }
+            if !extra.isEmpty { what.append("exports \(extra.count) the game's copy does not (\(names(Array(extra))))") }
+            problems.append("the app's \(lib) " + what.joined(separator: " and "))
+        }
+        facts.append("\(same) of the app's \(carried.count) libraries export the same names as the game's copies")
+        for glib in textLibsGLibFiles where !carried.contains(glib) {
+            let wanted = Set(readable.flatMap { lib in ours[lib]!.imports.filter { $0.library == glib }.map(\.name) })
+            guard !wanted.isEmpty else { continue }
+            guard let g = game[glib] else { problems.append("the game's \(glib) could not be read as an x86_64 library"); continue }
+            let missing = wanted.subtracting(g.exports)
+            if missing.isEmpty {
+                facts.append("the \(wanted.count) name\(wanted.count == 1 ? " they import from \(textLibsDisplayName(glib)) is" : "s they import from \(textLibsDisplayName(glib)) are") in the game's copy")
+            }
+            else { problems.append("the game's \(glib) does not export \(missing.count) of the names the app's libraries import from it: \(names(Array(missing)))") }
+        }
+    }
+    return (problems, facts)
+}
+
+/// What the gate's script (gate.sh) ended with: passed (what it compared), failed (why: its last "FAILED:" line), or not
+/// run to its end (stopped, or it could not start). Only passed and failed are kept as the build's outcome.
+enum TextLibsGateOutcome: Equatable { case passed(String), failed(String), notRun(String) }
+
+/// `stoppedBy`: why the app stopped it (Dota 2 appeared, the time limit); `summary`: its summary.txt (key=value lines).
+func textLibsGateOutcome(status: Int32, output: String, stoppedBy: String?, summary: String?) -> TextLibsGateOutcome {
+    if let why = stoppedBy { return .notRun(why) }
+    if status == 1 {
+        let marker = "textlibs gate: FAILED: "
+        let reason = output.split(separator: "\n").last(where: { $0.contains(marker) })
+            .map { String($0[$0.range(of: marker)!.upperBound...]) }
+        return .failed(reason ?? "the gate failed without saying why")
+    }
+    guard status == 0 else { return .notRun("the gate could not run (exit \(status))") }
+    var f: [String: String] = [:]
+    for line in (summary ?? "").split(separator: "\n") {
+        let kv = line.split(separator: "=", maxSplits: 1).map(String.init)
+        if kv.count == 2 { f[kv[0]] = kv[1] }
+    }
+    guard let pairs = f["pairs"], let cases = f["cases"], let sets = f["sets"], let fonts = f["fontfiles"] else {
+        return .notRun("the gate ended without its summary")
+    }
+    var text = "\(pairs) Pango pairs, \(cases) Pango cases and \(sets) FreeType glyph sets of \(fonts) fonts identical with the game's libraries"
+    if f["prewarm"] == "1" { text += ", cold and with the font pre-warm" }
+    return .passed(text)
 }
 
 /// The match for `--textlibs`.
 func textLibsMatchText(_ m: TextLibsMatch) -> String {
     switch m {
     case .matches: return "match known.txt"
-    case .differs(let file): return "differ from known.txt (\(file))"
+    case .accepted(let file, let kind):
+        return "differ from known.txt (\(file)); compatible by the app's own check (" +
+            (kind == "gate" ? "symbols and the gate's behaviour checks" : "the names \(textLibsPanoramaFile) imports") + ")"
+    case .due(let file): return "differ from known.txt (\(file)); not checked by the app yet (it checks them in its window with Dota 2 closed)"
+    case .checking(let file): return "differ from known.txt (\(file)); the app is checking them"
+    case .incompatible(let file, let why): return "differ from known.txt (\(file)); not compatible: \(why)"
+    case .differs(let file): return "differ from known.txt (\(file)); this copy of the app cannot check them"
     case .unknown: return "could not be read"
     }
+}
+
+/// The log line of the app's own check: what differs, what was checked, the outcome.
+/// `gatePending`: the symbol checks passed and the gate's behaviour checks follow.
+func textLibsCheckLog(changed: [String], kind: String, facts: [String], problems: [String], gatePending: Bool = false) -> String {
+    let what = kind == "gate" ? (gatePending ? "symbol checks" : "symbol checks and gate") : "symbol check"
+    let head = "textlibs: Dota 2's text files differ from known.txt (\(changed.joined(separator: ", "))); the app's \(what): "
+    if problems.isEmpty && gatePending { return head + facts.joined(separator: "; ") + "; the gate's behaviour checks are due" }
+    if problems.isEmpty { return head + facts.joined(separator: "; ") + "; compatible, kept for this build of the game" }
+    return head + "NOT compatible: " + problems.joined(separator: "; ") + "; the game starts with its own text libraries"
 }
 
 /// What the row's status and the decision need (TextLibs.swift reads it).
@@ -1039,9 +1623,10 @@ struct TextLibsInputs: Equatable {
 
 /// Whether this start of the game gets the app's text libraries: the app carries them, the option is on, Steam started
 /// the app as the launch option (only then does the app start the game binary itself), the game's files are the ones
-/// the libraries were checked against, and no debugger hook of dota.sh is set. Anything else: the game's own.
+/// the libraries were checked against or the app's own check found them compatible, and no debugger hook of dota.sh is
+/// set. Anything else: the game's own.
 func textLibsTakeEffect(_ i: TextLibsInputs, helpers: Bool, environment: [String: String] = [:]) -> Bool {
-    guard helpers, i.on, i.viaSteamOption, i.gameFound, i.match == .matches else { return false }
+    guard helpers, i.on, i.viaSteamOption, i.gameFound, i.match?.usable == true else { return false }
     return gameDebuggerHook(environment) == nil
 }
 
@@ -1057,13 +1642,29 @@ func textLibsNote(_ libraries: [String]) -> String {
 }
 
 /// The row's status line.
+/// The row's status dot: on, green when the next start through Steam uses them, orange when the game would start with
+/// its own (its files changed and are not checked or not compatible, could not be read, or Steam's launch option does
+/// not start this app); off, not checked yet, the check running or no game, grey.
+func textLibsStatusLight(_ i: TextLibsInputs) -> Bool? {
+    guard i.gameFound, i.on, let match = i.match else { return nil }
+    if case .checking = match { return nil }
+    guard match.usable else { return false }
+    if i.viaSteamOption { return true }
+    return i.launchOption == .set || i.launchOption == .unknown
+}
+
 func textLibsStatus(_ i: TextLibsInputs) -> String {
     guard i.gameFound else { return "Available once Dota 2 is found." }
     switch i.match {
     case nil: return "Checking Dota 2's text libraries..."
     case .differs(let file)?: return "Dota 2's text libraries changed (\(file)); off until the app is updated."
+    case .incompatible(let file, _)?: return "Dota 2's text libraries changed (\(file)) and the app's do not match them; off until the app is updated."
+    case .due(let file)?:
+        return i.on ? "Dota 2's text libraries changed (\(file)); the app checks its own against them when it is idle and Dota 2 is closed."
+            : "Dota 2's text libraries changed (\(file)); the app checks its own against them when the option is on."
+    case .checking(let file)?: return "Dota 2's text libraries changed (\(file)); checking the app's against them..."
     case .unknown?: return "Dota 2's text libraries could not be read; the game starts with its own."
-    case .matches?: break
+    case .matches?, .accepted?: break
     }
     if !i.on { return "Off: the game uses its own text libraries." }
     if i.viaSteamOption { return "On: Dota 2 starts with the optimised text libraries from this window." }
@@ -1076,8 +1677,13 @@ func textLibsNotUsedLog(_ i: TextLibsInputs, environment: [String: String] = [:]
     guard i.on else { return nil }
     switch i.match {
     case .differs(let file)?: return "textlibs: on, but Dota 2's text libraries changed (\(file)); the game starts with its own"
+    case .incompatible(let file, let why)?:
+        return "textlibs: on, but Dota 2's text libraries changed (\(file)) and the app's do not match them (\(why)); the game starts with its own"
+    case .due(let file)?, .checking(let file)?:
+        return "textlibs: on, but Dota 2's text libraries changed (\(file)) and the app has not checked its own against them yet " +
+            "(it does in its window, with Dota 2 closed); the game starts with its own"
     case .unknown?, nil: return "textlibs: on, but Dota 2's text libraries could not be read; the game starts with its own"
-    case .matches?: break
+    case .matches?, .accepted?: break
     }
     if let hook = gameDebuggerHook(environment) { return "textlibs: \(hook) is set; the game starts with its own text libraries" }
     if !i.viaSteamOption { return "textlibs: on, but Steam did not start the app as the launch option; the game starts with its own text libraries" }
@@ -1172,6 +1778,10 @@ func prepareFontsHelp(gameFound: Bool, gameRunning: Bool, busy: Bool) -> HelpTex
 }
 
 /// The window's text line after Prepare fonts: what it wrote, or why it stopped.
+/// Prepare fonts' phases for its one percent, in expected seconds (about 28 s in all on an M4 Pro, 2026-12-02): the game's
+/// style and layout files read by the ValveResourceFormat CLI, the labels of the layout files (counted), the file written.
+let prepareFontsPhaseSeconds: [Double] = [20, 7, 1]
+
 func prepareFontsNotice(failure: String?, seconds: Int, learned: Int, derived: Int) -> String {
     if let f = failure {
         if f == gameStartedDuringWork || f == "Dota 2 is running" { return "Prepare fonts stopped: Dota 2 was started. The fonts file is as before." }
@@ -1199,12 +1809,40 @@ func sectionsOverflow(content: Double, shown: Double) -> Bool { shown < content 
 
 /// The repository the app updates from: its releases' API, pages and downloads.
 let updateRepository = "vprodan/dota-2-launcher"
-/// "Check for updates automatically" (Advanced settings > Updates; UserDefaults). On by default: the check only reads a
-/// public page of github.com and sends nothing about the user or the Mac. Off: nothing contacts the network unless
-/// Check now is pressed.
+/// "Update Automatically" in the app menu (until 2026-12-02 "Check for updates automatically" in Advanced settings >
+/// Updates; same key; UserDefaults). On by default: the check only reads a public page of github.com and sends nothing
+/// about the user or the Mac; an update found is still installed only on the user's click and confirmation. Off: nothing
+/// contacts the network unless Check for Updates... is chosen.
 let updateCheckKey = "updateCheck"
 let updateCheckDefault = true
 let updateCheckTip = "Asks github.com once a day whether a newer version exists. Nothing about you or this Mac is sent."
+let checkForUpdatesTitle = "Check for Updates..."
+let updateAutomaticallyTitle = "Update Automatically"
+
+/// The app menu's update items (AppUpdate.swift, AppUpdateMenu): the status line under them (greyed), whether Check for
+/// Updates... can be chosen, and the tick of Update Automatically.
+struct UpdateMenuState: Equatable {
+    let status: String
+    let checkEnabled: Bool
+    let automatic: Bool
+}
+func updateMenuState(_ r: AppUpdateRecord?, current: String, checking: Bool, installing: String?, stopping: Bool, setting: Bool,
+                     now: Date) -> UpdateMenuState {
+    UpdateMenuState(status: updateStatusText(r, current: current, checking: checking, now: now, installing: installing),
+                    checkEnabled: !checking && installing == nil && !stopping, automatic: setting)
+}
+
+/// After Check for Updates...: the sheet when no newer version is known (up to date, or the check failed). nil: a newer
+/// version is known, and the install's confirmation comes next.
+func updateCheckResultHelp(_ r: AppUpdateRecord?, current: String, now: Date) -> HelpText? {
+    if newerRelease(r, current: current) != nil { return nil }
+    let status = updateStatusText(r, current: current, checking: false, now: now)
+    if let failure = r?.failure {
+        return HelpText(title: "Could not check for updates", intro: "github.com could not be asked (\(failure)).",
+                        steps: ["Check the Mac's internet connection, then choose Check for Updates... in the app menu again."])
+    }
+    return HelpText(title: "Dota 2 Launcher is up to date", steps: [status])
+}
 /// A successful check is repeated after a day, a failed one after an hour.
 let updateCheckInterval: TimeInterval = 24 * 3600
 let updateRetryInterval: TimeInterval = 3600
@@ -1402,7 +2040,7 @@ func updateStatusText(_ r: AppUpdateRecord?, current: String, checking: Bool, no
 
 /// The one line in the main part of the window while a newer version is known (nil: none).
 func updateMainLine(_ r: AppUpdateRecord?, current: String) -> String? {
-    newerRelease(r, current: current).map { "Version \($0.version) is available: Advanced settings > Updates." }
+    newerRelease(r, current: current).map { "Version \($0.version) is available." }
 }
 
 /// What the install needs to know before it starts (AppUpdate.swift reads the bundle's place; main.swift the window).

@@ -11,26 +11,12 @@
 // as "no caches", never as valid.
 import Cocoa
 
-final class CleanCacheFeature: WindowFeature {
-    override class func register() {
-        // under "Build the full set" in the same "Shaders" group: no title of its own (a second "Shaders" title would repeat)
-        WindowRows.add(.advanced, group: "", column: .full, order: 20) { context in
-            let note = rowNote(cleanCacheNote(), lines: 3, width: context.width)
-            let (buttons, button) = rowFlushLeftButton("Remove the shader caches", width: min(context.width, 220)) { _ in
-                removeClicked(context.launcher)
-            }
-            let status = rowNote("", width: context.width)
-            func update() {
-                let launcher = context.launcher
-                let (text, available) = cleanCacheStatus(gameFound: launcher.state.gameFound, plan: cleanPlan(readCleanInputs()))
-                status.control.stringValue = text
-                // also enabled while Dota or other work runs: the click then says what to do first (Help.swift)
-                button?.isEnabled = available && launcher.stopping == nil
-            }
-            update()
-            NotificationCenter.default.addObserver(forName: .launcherRefreshed, object: nil, queue: .main) { _ in update() }
-            return [note, buttons, status]
-        }
+/// The button sits next to "Build the full set" in the Shaders group (FullSet.swift builds that row).
+final class CleanCacheFeature {
+    /// The status line under the button and whether it is enabled (also while Dota or other work runs: the click then
+    /// says what to do first, Help.swift).
+    static func status(_ launcher: Launcher) -> (String, Bool) {
+        cleanCacheStatus(gameFound: launcher.state.gameFound, plan: cleanPlan(readCleanInputs()))
     }
 
     static func removeClicked(_ launcher: Launcher) {
@@ -40,9 +26,11 @@ final class CleanCacheFeature: WindowFeature {
         }
         let plan = cleanPlan(readCleanInputs())
         guard !plan.isEmpty else { launcher.refresh(); return }
-        showConfirm(confirmation(plan), on: launcher.window) {
-            if previewMode { launcher.detail.stringValue = "Preview: \"Remove\" is inert; nothing is removed."; return }
-            startRemoval(launcher)
+        let ask = confirmation(plan)
+        showChoice(ask, on: launcher.window) { answer in
+            let choice: CleanChoice = answer == 2 ? .restoreGameFile : .removeAll
+            if previewMode { launcher.detail.stringValue = "Preview: \"\(answer == 2 ? ask.alternative ?? "" : ask.confirm)\" is inert; nothing is removed."; return }
+            startRemoval(launcher, choice: ask.alternative == nil ? .restoreGameFile : choice)
         }
     }
 
@@ -54,28 +42,30 @@ final class CleanCacheFeature: WindowFeature {
                                       autoRebuild: UserDefaults.standard.bool(forKey: autoBuildKey))
     }
 
-    /// `--preview-help clean` (the confirmation; a sample when nothing is in place, as on a Mac without
-    /// caches) and `cleanbusy` (the refusal while Dota runs) in `--preview`.
+    /// `--preview-help clean` (the confirmation; a sample when nothing is in place, as on a Mac without caches),
+    /// `cleanrestore` and `cleanplain` (the sample with and without the game's own file kept: three or two answers) and `cleanbusy` (the refusal while Dota
+    /// runs) in `--preview`.
     static func previewSheet(_ which: String, launcher: Launcher) {
         if which == "cleanbusy" {
             if let help = cleanCacheHelp(busy: false, gameRunning: true) { showHelp(help, on: launcher.window) }
             return
         }
-        var plan = cleanPlan(readCleanInputs()), bytes: Int? = nil
+        var plan = which == "clean" ? cleanPlan(readCleanInputs()) : [], bytes: Int? = nil
         if plan.isEmpty {
-            plan = cleanPlan(CleanInputs(stamp: true, liveBlob: true, originalBlob: true, metalCache: true,
+            plan = cleanPlan(CleanInputs(stamp: true, liveBlob: true, originalBlob: which != "cleanplain", metalCache: true,
                                          cacheEntries: ["blob.sha", "installed.blob", "installed-set.txt", "quality1", "resume"]))
             bytes = 2_800_000_000
         }
-        showConfirm(confirmation(plan, bytes: bytes), on: launcher.window) {
-            launcher.detail.stringValue = "Preview: \"Remove\" is inert; nothing is removed."
+        let ask = confirmation(plan, bytes: bytes)
+        showChoice(ask, on: launcher.window) { answer in
+            launcher.detail.stringValue = "Preview: \"\(answer == 2 ? ask.alternative ?? "" : ask.confirm)\" is inert; nothing is removed."
         }
     }
 
     /// The removal off the main thread. Meanwhile the window says so and its buttons are off (`stopping`, as while Skip
     /// waits for a file step; Quit then waits for the removal, a file step); afterwards the state is read again, so the
     /// window shows "no caches / rebuild due" without a restart, the Dock bar and badge are cleared.
-    static func startRemoval(_ launcher: Launcher) {
+    static func startRemoval(_ launcher: Launcher, choice: CleanChoice) {
         // the sheet was up a while: checked again
         if let help = cleanCacheHelp(busy: launcher.busy, gameRunning: launcher.gameRunning || isRunning("dota2")) {
             showHelp(help, on: launcher.window); return
@@ -88,7 +78,7 @@ final class CleanCacheFeature: WindowFeature {
         launcher.bar.startAnimation(nil)
         launcher.refresh()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = cleanShaderCaches()
+            let result = cleanShaderCaches(choice: choice)
             let after = readState()
             DispatchQueue.main.async {
                 launcher.stopping = nil
@@ -152,7 +142,7 @@ struct CleanResult {
 /// (Work.fileStep: Quit and Skip wait for it). The plan is read again under the lock; the steps run in its order and
 /// stop at the first failure (the evidence that the game's cache file is the app's stays for the next try). `report`
 /// gets each finished step.
-func cleanShaderCaches(report: (CleanStep) -> Void = { _ in }) -> CleanResult {
+func cleanShaderCaches(choice: CleanChoice = .restoreGameFile, report: (CleanStep) -> Void = { _ in }) -> CleanResult {
     if let refused = launchFlags.partialFolders { return CleanResult(failure: refused) }
     let (lock, lockFailure) = acquireRebuildLock()
     guard let held = lock else {
@@ -163,7 +153,7 @@ func cleanShaderCaches(report: (CleanStep) -> Void = { _ in }) -> CleanResult {
     defer { held.release() }
     if isRunning("dota2") { return CleanResult(refused: cleanCacheHelp(busy: false, gameRunning: true)) }
     return Work.fileStep {
-        let plan = cleanPlan(readCleanInputs())
+        let plan = cleanPlan(readCleanInputs(), choice: choice)
         let bytes = cleanBytes(plan)
         var result = CleanResult()
         for step in plan {

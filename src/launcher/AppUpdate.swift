@@ -1,6 +1,7 @@
-// The app's own updates: the check (GitHub's latest release of the repository, once a day with "Check for updates
-// automatically" on, on by default, or on Check now), the "Updates" group first in Advanced settings, a line in the main
-// part of the window while a newer version is known, and the install on the user's click and confirmation: the zip is
+// The app's own updates: the check (GitHub's latest release of the repository, once a day with "Update Automatically" on
+// in the app menu, on by default, or on its Check for Updates...; AppUpdateMenu, until 2026-12-02 the "Updates" group of
+// Advanced settings), a line in the main part of the window while a newer version is known (with Install and What's
+// new), and the install on the user's click and confirmation: the zip is
 // downloaded into the data folder's update/, checked (size and SHA-256 against the API's digest, its entries before
 // unpacking, then the unpacked app: one Dota 2 Launcher.app, its signature, bundle identifier, version, program), put in
 // place of the running bundle (the running one is kept beside it as ".<name>.previous.app" until the next update) and
@@ -60,8 +61,9 @@ final class AppUpdater {
         check()
     }
 
-    /// One check off the main thread (Check now, or due); the result is kept and shown.
-    func check() {
+    /// One check off the main thread (Check for Updates..., or due); the result is kept and shown. `then`: on the main
+    /// thread once this check has ended (not called when a check already runs).
+    func check(then: (() -> Void)? = nil) {
         guard !checking, !previewMode else { return }
         checking = true
         changed()
@@ -73,13 +75,15 @@ final class AppUpdater {
                 self.record = stored
                 self.checking = false
                 self.changed()
+                then?()
             }
         }
     }
 
-    /// The row and the window's line follow (the window's refresh posts nothing while work runs, so this posts itself).
+    /// The menu and the window's line follow (the window's refresh posts nothing while work runs, so this posts itself).
     func changed() {
         launcher?.updateWarnings()
+        AppUpdateMenu.shared.update()
         NotificationCenter.default.post(name: .appUpdateChanged, object: nil)
     }
 
@@ -121,12 +125,15 @@ func storeCheck(_ previous: AppUpdateRecord?, _ found: (release: ReleaseInfo?, f
     return record
 }
 
-/// The window's line while a newer version is known, with what "What's new" opens (main.swift, updateWarnings).
-func appUpdateMainLine() -> (text: String, open: (() -> Void)?)? {
+/// The window's line while a newer version is known, with what its links do: "Install" (the gate and the confirmation)
+/// and "What's new" (the release page) (main.swift, updateWarnings).
+func appUpdateMainLine() -> (text: String, open: (() -> Void)?, install: (() -> Void)?)? {
     let record = AppUpdater.shared.record
     guard AppUpdater.shared.installing == nil else { return nil } // the bar and the text line say it then
     guard let text = updateMainLine(record, current: appVersion), let rel = newerRelease(record, current: appVersion) else { return nil }
-    return (text, { openReleasePage(rel.page) })
+    let installed = AppUpdater.shared.installedVersion == rel.version // in place already: it opens next time
+    return (text, { openReleasePage(rel.page) },
+            installed ? nil : { if let l = AppUpdater.shared.launcher { AppUpdateFeature.installClicked(l) } })
 }
 
 func openReleasePage(_ page: String) {
@@ -423,69 +430,67 @@ func installInputs(release: ReleaseInfo?, busy: Bool, stopping: Bool, gameRunnin
                                readOnlyVolume: readOnly)
 }
 
-// MARK: - The row
+// MARK: - The app menu and the install
 
-final class AppUpdateFeature: WindowFeature {
-    override class func register() {
-        // first in Advanced settings (the Shaders group is order 10)
-        WindowRows.add(.advanced, group: "Updates", column: .full, order: 0) { context in
-            let launcher = context.launcher
-            let updater = AppUpdater.shared
-            updater.attach(launcher)
-            let status = rowNote("", lines: 2, width: context.width)
-            let box = rowCheckbox("Check for updates automatically", tip: updateCheckTip, width: context.width)
-            box.control.state = UserDefaults.standard.bool(forKey: updateCheckKey) ? .on : .off
-            box.control.onAction { box in
-                if previewMode {
-                    launcher.detail.stringValue = "Preview: the setting is inert; nothing is saved."
-                    box.state = UserDefaults.standard.bool(forKey: updateCheckKey) ? .on : .off
-                    return
-                }
-                let on = box.state == .on
-                UserDefaults.standard.set(on, forKey: updateCheckKey)
-                log("update check: automatic check turned \(on ? "on" : "off") in the window")
-                if on { updater.checkIfDue() }
-            }
-            // the buttons flush left side by side: Check now, and while a newer version is known Install <version> and What's new
-            let buttons = FlippedView(frame: NSRect(x: 0, y: 0, width: context.width, height: 34))
-            let inText = textColumnLeft - SectionsPanel.left
-            let checkNow = NSButton(title: "Check now", target: nil, action: nil)
-            let install = NSButton(title: "Install", target: nil, action: nil)
-            let whatsNew = NSButton(title: "What's new", target: nil, action: nil)
-            alignButton(checkNow, x: inText, y: -2, width: 110)
-            alignButton(install, x: inText + 118, y: -2, width: 130)
-            alignButton(whatsNew, x: inText + 256, y: -2, width: 110)
-            for b in [checkNow, install, whatsNew] { buttons.addSubview(b) }
-            checkNow.toolTip = "Asks github.com now whether a newer version exists (also with the automatic check off)."
-            checkNow.onAction { _ in
-                if previewMode { launcher.detail.stringValue = "Preview: \"Check now\" is inert; nothing is sent."; return }
-                updater.check()
-            }
-            install.onAction { _ in installClicked(launcher) }
-            whatsNew.onAction { _ in if let rel = newerRelease(updater.record, current: appVersion) { openReleasePage(rel.page) } }
-            func update() {
-                status.control.stringValue = updateStatusText(updater.record, current: appVersion, checking: updater.checking, now: Date(),
-                                                              installing: updater.installing)
-                status.control.toolTip = status.control.stringValue
-                let newer = newerRelease(updater.record, current: appVersion)
-                install.isHidden = newer == nil || updater.installedVersion == newer?.version // in place already: opens next time
-                whatsNew.isHidden = newer == nil
-                if let v = newer?.version { install.title = "Install \(v)" }
-                checkNow.isEnabled = !updater.checking && updater.installing == nil && launcher.stopping == nil
-                // also enabled while Dota or other work runs: the click then says what to do first (Help.swift, updateBlockHelp)
-                install.isEnabled = updater.installing == nil && launcher.stopping == nil
-            }
-            update()
-            for name in [Notification.Name.launcherRefreshed, .appUpdateChanged] {
-                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in update() }
-            }
-            // the status line changes its "checked ... ago" with time
-            Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in update() }
-            // the status under the buttons, as the other rows of Advanced settings have it
-            return [box, buttons, status]
-        }
+/// The app menu's update items (owner, 2026-12-02; until then the "Updates" group in Advanced settings): "Check for
+/// Updates..." (checks now; then the install's confirmation when a newer version is known, else a sheet that says up to
+/// date or why the check failed), "Update Automatically" (the daily check, key `updateCheck`) and a greyed status line.
+/// The window's line while a newer version is known keeps its "Install" and "What's new" links (main.swift).
+final class AppUpdateMenu: NSObject, NSMenuDelegate {
+    static let shared = AppUpdateMenu()
+    private weak var launcher: Launcher?
+    private let check = NSMenuItem(title: checkForUpdatesTitle, action: #selector(checkChosen(_:)), keyEquivalent: "")
+    private let automatic = NSMenuItem(title: updateAutomaticallyTitle, action: #selector(automaticChosen(_:)), keyEquivalent: "")
+    private let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+
+    /// Adds the items to the app menu after About (its delegate updates them each time it opens) and starts the daily check.
+    func install(in menu: NSMenu, at index: Int, launcher: Launcher) {
+        self.launcher = launcher
+        AppUpdater.shared.attach(launcher)
+        for item in [check, automatic] { item.target = self }
+        automatic.toolTip = updateCheckTip
+        status.isEnabled = false
+        for (offset, item) in [check, automatic, status].enumerated() { menu.insertItem(item, at: index + offset) }
+        menu.autoenablesItems = false
+        menu.delegate = self
+        update()
     }
 
+    func menuNeedsUpdate(_ menu: NSMenu) { update() }
+
+    func update() {
+        let updater = AppUpdater.shared
+        let state = updateMenuState(updater.record, current: appVersion, checking: updater.checking, installing: updater.installing,
+                                    stopping: launcher?.stopping != nil, setting: UserDefaults.standard.bool(forKey: updateCheckKey), now: Date())
+        check.isEnabled = state.checkEnabled
+        automatic.state = state.automatic ? .on : .off
+        automatic.isEnabled = true
+        status.title = state.status
+    }
+
+    @objc func checkChosen(_ sender: Any?) {
+        guard let launcher = launcher else { return }
+        let updater = AppUpdater.shared
+        func answer() {
+            if let help = updateCheckResultHelp(updater.record, current: appVersion, now: Date()) { showHelp(help, on: launcher.window) }
+            else { AppUpdateFeature.installClicked(launcher) } // the gate, then the confirmation (it shows the window first)
+        }
+        if previewMode { answer(); return } // no network: the preview's record answers
+        updater.check { answer() }
+    }
+
+    @objc func automaticChosen(_ sender: Any?) {
+        if previewMode { launcher?.detail.stringValue = "Preview: the setting is inert; nothing is saved."; return }
+        let on = !UserDefaults.standard.bool(forKey: updateCheckKey)
+        UserDefaults.standard.set(on, forKey: updateCheckKey)
+        log("update check: automatic check turned \(on ? "on" : "off") in the app menu")
+        update()
+        if on { AppUpdater.shared.checkIfDue() }
+    }
+}
+
+/// The install (Install in the window's line, or after Check for Updates...), its preview states and sheets.
+final class AppUpdateFeature {
     static func gate(_ launcher: Launcher) -> UpdateBlock? {
         updateInstallBlock(installInputs(release: AppUpdater.shared.record?.release, busy: launcher.busy, stopping: launcher.stopping != nil,
                                          gameRunning: launcher.gameRunning || (!previewMode && isRunning("dota2")), launched: launcher.launched,
@@ -594,7 +599,7 @@ func appUpdateCommand(_ action: String, _ arguments: [String]) -> Never {
         let block = updateInstallBlock(installInputs(release: record.release, busy: false, stopping: false, gameRunning: isRunning("dota2"),
                                                      launched: false, viaSteamOption: false, quiet: false))
         print("install: " + (block.map { "not possible: \(updateBlockText($0))" }
-                             ?? "possible in the window (Advanced settings > Updates > Install \(record.release?.version ?? ""))"))
+                             ?? "possible in the window (Install \(record.release?.version ?? "") in its line, or the app menu's Check for Updates...)"))
         exit(0)
     case "--update-from":
         guard launchFlags["--data"] != nil else { print("--update-from is a test: give --data <scratch folder> too"); exit(2) }

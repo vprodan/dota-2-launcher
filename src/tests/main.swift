@@ -816,6 +816,12 @@ section("remove the shader caches: what goes, in which order") {
     let blob = plan.firstIndex(of: .putBackOriginalBlob)!, sha = plan.firstIndex(of: .removeEntry("blob.sha"))!
     check(blob < sha, "blob.sha (the evidence the game's file is the app's) goes only after that file was dealt with")
     check(plan.firstIndex(of: .removeEntry("original"))! > blob, "the kept original goes after it was put back")
+    let removeAll = cleanPlan(full, choice: .removeAll)
+    check(removeAll == [.removeStamp, .removeLiveBlob, .removeMetalCache, .removeEntry("blob.sha"), .removeEntry("installed.blob"),
+                        .removeEntry("original"), .removeEntry("quality1"), .removeEntry("resume")],
+          "Remove with the game's own file kept: the app's file removed, none put back, the kept one goes with caches/")
+    check(cleanPlan(CleanInputs(originalBlob: true, cacheEntries: ["original"]), choice: .removeAll) == [.removeEntry("original")],
+          "Remove, the game's file already missing: nothing put back")
 
     var noOriginal = full
     noOriginal.originalBlob = false
@@ -860,7 +866,9 @@ section("remove the shader caches: the row, the refusals, the sheet") {
     let plan = cleanPlan(CleanInputs(stamp: true, liveBlob: true, originalBlob: true, metalCache: true, cacheEntries: ["blob.sha", "quality1"]))
     let ask = cleanCacheConfirmation(plan: plan, bytes: 2_800_000_000, quality: 0, estimate: rebuildEstimate(quality: 0), autoRebuild: true)
     check(ask.title == "Remove the shader caches?" && ask.confirm == "Remove" && ask.cancel == "Keep the caches", "title and buttons; keeping is the default")
-    check(ask.body.contains("the game's own file from before goes back") && ask.body.contains("Apple's Metal cache for Dota")
+    check(ask.alternative == "Restore the game's file" && ask.body.contains("Restore the game's file puts it back; Remove leaves no cache file there"),
+          "the game's own file kept: three answers, explained")
+    check(ask.body.contains("the shader cache file the app installed in Dota 2") && ask.body.contains("Apple's Metal cache for Dota")
           && ask.body.contains("the copies the app keeps"), "names what is removed")
     check(ask.body.contains("2.8 GB"), "the size")
     check(ask.body.contains("first start takes minutes") && ask.body.contains("fights hitch"), "back to stock: what that means")
@@ -869,7 +877,7 @@ section("remove the shader caches: the row, the refusals, the sheet") {
     let q1 = cleanCacheConfirmation(plan: [.removeStamp, .removeLiveBlob], bytes: 0, quality: 1, estimate: rebuildEstimate(quality: 1), autoRebuild: false)
     check(q1.body.contains("shader quality 1 takes \(rebuildEstimate(quality: 1))") && q1.body.contains("Press Rebuild shaders when you want it"),
           "level 1 and the automatic rebuild off")
-    check(!q1.body.contains("goes back") && !q1.body.contains("Up to"), "no original, no size: neither is named")
+    check(!q1.body.contains("Restore") && q1.alternative == nil && !q1.body.contains("Up to"), "no original, no size: two answers, neither is named")
     check(!cleanCacheConfirmation(plan: plan, bytes: 999_999, quality: 0, estimate: "x", autoRebuild: true).body.contains("Up to"), "under 1 MB: no number")
     check(byteText(340_000_000) == "340 MB" && byteText(1_234_000_000) == "1.2 GB", "sizes")
 
@@ -883,23 +891,20 @@ section("remove the shader caches: the row, the refusals, the sheet") {
 // MARK: - The window's buttons, the Dock menu, the automatic start (Help.swift)
 
 section("Dock menu and buttons: which items are on when") {
-    let idle = WindowActionInputs(gameFound: true, fullSetAvailable: true, cleanAvailable: true)
-    let items = dockMenuItems(idle)
-    check(items.map(\.action) == [.showWindow, .play, .rebuild, .fullSet, .clean], "the order: Show Window, Play, Rebuild, the two rows")
-    check(items.allSatisfy(\.enabled), "idle with caches: everything on")
-    check(items.map(\.title) == ["Show Window", "Play", "Rebuild shaders", "Build the full set", "Remove the shader caches"], "titles as on the buttons")
-    check(dockMenuItems(idle)[1] == playItem(idle) && dockMenuItems(idle)[2] == rebuildItem(idle), "the Dock uses the buttons' own items")
+    let idle = WindowActionInputs(gameFound: true)
+    check(dockMenuItems(idle) == [playItem(idle)] && playItem(idle) == ActionItem(action: .play, title: "Play", enabled: true),
+          "the Dock menu: Play only, the button's own item")
+    check(rebuildItem(idle) == ActionItem(action: .rebuild, title: "Rebuild shaders", enabled: true), "Rebuild shaders")
 
     var running = idle; running.gameRunning = true
     check(!playItem(running).enabled && !rebuildItem(running).enabled, "Dota running: Play and Rebuild off")
-    check(dockMenuItems(running)[3].enabled && dockMenuItems(running)[4].enabled, "the rows stay on: their click says to quit Dota first")
 
     var busy = idle; busy.busy = true
-    check(playItem(busy) == ActionItem(action: .play, title: "Skip and play", enabled: true), "work running: Skip and play")
+    check(dockMenuItems(busy) == [ActionItem(action: .play, title: "Skip and play", enabled: true)], "work running: Skip and play in the Dock too")
     check(!rebuildItem(busy).enabled, "work running: Rebuild off")
 
     var stopping = idle; stopping.stopping = true
-    check(dockMenuItems(stopping).filter(\.enabled).map(\.action) == [.showWindow], "a stop or a removal ending: only Show Window")
+    check(dockMenuItems(stopping).filter(\.enabled).isEmpty, "a stop or a removal ending: Play off")
 
     var launched = idle; launched.launched = true
     check(!playItem(launched).enabled && playItem(launched).title == "Play", "a start on its way: Play off")
@@ -913,9 +918,7 @@ section("Dock menu and buttons: which items are on when") {
     check(!playItem(noGame).enabled && !rebuildItem(noGame).enabled, "no game: off")
     var option = noGame; option.viaSteamOption = true
     check(playItem(option).enabled, "launch-option mode: Play on without a found game (Steam passed the command)")
-    var noRows = idle; noRows.fullSetAvailable = false; noRows.cleanAvailable = false
-    check(!dockMenuItems(noRows)[3].enabled && !dockMenuItems(noRows)[4].enabled, "rows unavailable: their items off")
-    check(WindowAction.allCases.allSatisfy { WindowAction.fromDockKey($0.dockKey) == $0 }, "the Dock items' keys round-trip")
+    check(WindowAction.allCases == [.play, .rebuild], "only the two buttons' actions are left")
 }
 
 section("automatic start: at once, and when not") {
@@ -973,6 +976,35 @@ section("building automatically: which due work starts by itself") {
     var brokenBlob = blob; brokenBlob.unavailable = true
     check(dueWorkStartsNow(brokenBlob, autoBuild: false, requested: false), "the cache file's put-back needs nothing built")
     check(autoBuildTip.contains("Rebuild shaders") && autoBuildTip.contains("Off:"), "the tooltip says what off means and names the button")
+
+    // the KosmicKrisp cache as due work (owner, 2026-12-02: Rebuild shaders builds it while the option is on)
+    let kk = DueWorkInputs(kosmicKrisp: true)
+    check(!dueWorkStartsNow(kk, autoBuild: false, requested: false) && dueWorkStartsNow(kk, autoBuild: true, requested: false)
+          && dueWorkStartsNow(kk, autoBuild: false, requested: true), "KosmicKrisp due: by itself only with the setting on, always on a click")
+    check(rebuildRequest(kk) == .dueWork, "KosmicKrisp due: Rebuild shaders builds that, not the MoltenVK caches from scratch")
+    var kkHeld = kk; kkHeld.kosmicKrispHeldBack = true
+    check(!dueWorkStartsNow(kkHeld, autoBuild: true, requested: false) && dueWorkStartsNow(kkHeld, autoBuild: false, requested: true),
+          "its own failure holds it back until a click")
+    var kkBroken = kk; kkBroken.unavailable = true
+    check(!dueWorkStartsNow(kkBroken, autoBuild: true, requested: true), "a copy that cannot build: no KosmicKrisp build either")
+    func follows(on: Bool = true, due: Bool = true, heldBack: Bool = false, ready: Bool = true, failure: String? = nil, scratch: Bool = false,
+                 auto: Bool = false, requested: Bool = true) -> Bool {
+        kosmicKrispBuildFollows(on: on, due: due, heldBack: heldBack, mainReady: ready, workFailure: failure, fromScratch: scratch,
+                                autoBuild: auto, requested: requested)
+    }
+    check(follows() && follows(failure: nothingDue), "after the work (or nothing to do), on and due: built")
+    check(!follows(on: false) && !follows(on: false, scratch: true), "option off: never")
+    check(!follows(failure: "stopped") && !follows(failure: "the replay failed") && !follows(failure: gameStartedDuringWork),
+          "after a failed or stopped work: not")
+    check(!follows(ready: false), "the MoltenVK caches not ready: not (it is made from them)")
+    check(!follows(due: false) && follows(due: false, scratch: true), "built: only a rebuild from scratch rebuilds it")
+    check(!follows(requested: false) && follows(auto: true, requested: false) && !follows(heldBack: true, auto: true, requested: false)
+          && follows(heldBack: true), "without a click: the setting on and no failure of its own; a click always")
+    check(kosmicKrispDueLine((false, false), cache: .notBuilt, pipelines: 1) == nil, "not due: no line")
+    check(kosmicKrispDueLine((true, false), cache: .notBuilt, pipelines: 349_971) == "The KosmicKrisp cache is not built. Rebuild shaders builds it, about 7 min.",
+          "due: what Rebuild shaders does")
+    check(kosmicKrispDueLine((true, true), cache: .stale("macOS was updated"), pipelines: 349_971)?.hasPrefix("The KosmicKrisp cache is out of date (macOS was updated). Its last build failed.") == true,
+          "out of date after a failure: says both")
 }
 
 section("notification when work ends: when and its text") {
@@ -1158,50 +1190,66 @@ section("KosmicKrisp: the cache's key, the row, the start") {
     check(viaBinary?.game == root && viaBinary?.arguments == [], "the binary: the game folder")
     check(steamGameCommand(["/usr/bin/env", root + "/dota.sh"]) == nil && steamGameCommand([]) == nil, "another shape: nil")
 
-    // the row's status line and its button
+    // the row's status line (no button since 2026-12-02: Rebuild shaders builds the cache)
     var r = KosmicKrispInputs(on: false, viaSteamOption: false, gameFound: false)
-    check(kosmicKrispStatus(r) == ("Available once Dota 2 is found.", false), "no game: nothing to build")
-    r.gameFound = true
-    check(kosmicKrispStatus(r).text.hasPrefix("Build the shader caches first") && !kosmicKrispStatus(r).build, "no MoltenVK caches: build those first")
-    r.mainReady = true; r.pipelines = 349_971
-    check(kosmicKrispStatus(r).build && kosmicKrispStatus(r).text.contains("Not built yet") && kosmicKrispStatus(r).text.contains("290 MB"),
-          "not built: the size and the button")
+    check(kosmicKrispStatus(r) == "Available once Dota 2 is found.", "no game")
+    r.gameFound = true; r.pipelines = 349_971
+    check(kosmicKrispStatus(r).hasPrefix("Not built yet. Turned on, Rebuild shaders builds its cache") && kosmicKrispStatus(r).contains("290 MB"),
+          "off, not built: turned on, Rebuild shaders builds it; the size")
     r.on = true
-    check(kosmicKrispStatus(r).text.contains("Until then the game starts on MoltenVK"), "on but not built: says MoltenVK")
+    check(kosmicKrispStatus(r).contains("Rebuild shaders builds it after the shader caches"), "on, no MoltenVK caches: those first, in the same work")
+    r.mainReady = true
+    check(kosmicKrispStatus(r).hasPrefix("Not built yet: Rebuild shaders builds it (") && kosmicKrispStatus(r).contains("Until then the game starts on MoltenVK"),
+          "on but not built: Rebuild shaders, MoltenVK until then")
     r.cache = .stale("Dota 2 was updated")
-    check(kosmicKrispStatus(r).text.hasPrefix("Out of date (Dota 2 was updated)") && kosmicKrispStatus(r).build, "out of date: why, and the button")
+    check(kosmicKrispStatus(r).hasPrefix("Out of date (Dota 2 was updated): Rebuild shaders builds it"), "out of date: why, and what builds it")
     r.cache = .built(bytes: 290_121_963); r.on = false
-    check(kosmicKrispStatus(r) == ("Cache built (290 MB). Off: the game runs on MoltenVK.", false), "built, off")
+    check(kosmicKrispStatus(r) == "Cache built (290 MB). Off: the game runs on MoltenVK.", "built, off")
+    check(kosmicKrispBuildStartsFresh(r.cache) && !kosmicKrispBuildStartsFresh(.notBuilt) && !kosmicKrispBuildStartsFresh(.stale("macOS was updated")),
+          "a rebuild of a built cache starts from nothing; out of date or stopped goes on")
     r.on = true
-    check(kosmicKrispStatus(r).text.contains("through Steam's launch option only"), "built, on, opened on its own: the launch option")
+    check(kosmicKrispStatus(r).contains("through Steam's launch option only"), "built, on, opened on its own: the launch option")
     r.viaSteamOption = true
-    check(kosmicKrispStatus(r).text.contains("On: Dota 2 starts on KosmicKrisp"), "built, on, through the launch option")
+    check(kosmicKrispStatus(r).contains("On: Dota 2 starts on KosmicKrisp"), "built, on, through the launch option")
 
-    // the build's refusals, size and texts
-    check(kosmicKrispBuildHelp(busy: false, gameRunning: false, mainReady: true, free: nil, need: 9) == nil, "free space unknown: not refused")
-    check(kosmicKrispBuildHelp(busy: false, gameRunning: true, mainReady: true, free: nil, need: 0)?.title == "Quit Dota 2 first", "Dota runs")
-    check(kosmicKrispBuildHelp(busy: true, gameRunning: false, mainReady: true, free: nil, need: 0)?.title == "Other work is running", "work runs")
-    check(kosmicKrispBuildHelp(busy: false, gameRunning: false, mainReady: false, free: nil, need: 0)?.title == "Build the shader caches first", "no caches")
-    let short = kosmicKrispBuildHelp(busy: false, gameRunning: false, mainReady: true, free: 4_000_000_000, need: 9_700_000_000)
-    check(short?.title == "Not enough free disk space" && short?.intro?.contains("9.7 GB") == true && short?.steps.first?.contains("5.7 GB") == true,
-          "a short disk: how much is needed and how much to free")
-    check(kosmicKrispBuildHelp(busy: false, gameRunning: false, mainReady: true, free: 9_700_000_000, need: 9_700_000_000) == nil, "just enough: confirmation next")
+    // the build's size and texts
     let bytes = kosmicKrispBytes(pipelines: 349_971)
     check(bytes.keep == 349_971 * 829 && bytes.need == bytes.keep + 3_000_000_000, "size: Mesa's cache, plus the database and a margin while it builds")
-    let confirm = kosmicKrispBuildConfirmation(pipelines: 349_971, stale: "Dota 2 was updated")
-    check(confirm.body.contains("349,971 pipelines") && confirm.body.contains("290 MB") && confirm.body.contains("replaces the cache built earlier (Dota 2 was updated)")
-          && confirm.cancel == "Not now", "the confirmation names the count, the size and what it replaces")
+    // one overall percent: the derivation by time, then the replay
+    let phases = kosmicKrispPhaseSeconds(pipelines: 349_971, derive: true)
+    check(abs(phases[0] - 75) < 0.01 && abs(phases[1] - 348) < 0.01 && kosmicKrispPhaseSeconds(pipelines: 349_971, derive: false)[0] == 0,
+          "phases: about 75 s of derivation (none when it goes on), the replay scaled by the list")
+    check(abs(phasedFraction(phases, phase: 0, own: 1) - 75.0 / 423) < 1e-9 && phasedFraction(phases, phase: 1, own: 0) == phasedFraction(phases, phase: 0, own: 1)
+          && phasedFraction(phases, phase: 1, own: 1) == 1, "the phases follow on without a jump")
+    check(phasedFraction([0, 10], phase: 0, own: 0.5) == 0 && phasedFraction([0, 10], phase: 1, own: 0.5) == 0.5 && phasedFraction([], phase: 3, own: 0.4) == 0.4
+          && phasedFraction([5, 5], phase: 9, own: 2) == 1, "a phase of 0 s counts for nothing; out of range is held")
+    check(timedOwn(elapsed: 30, expected: 60) == 0.5 && timedOwn(elapsed: 600, expected: 60) == 0.95 && timedOwn(elapsed: 5, expected: 0) == 0,
+          "by time: held at 95% while it runs longer")
+    check(abs(kosmicKrispReplayOwn(bytes: 145_000_000, baseBytes: 0, keep: 290_000_000, elapsed: 1, expected: 348) - 0.5) < 1e-9,
+          "the replay by the cache's growth")
+    check(kosmicKrispReplayOwn(bytes: 290_000_000, baseBytes: 290_000_000, keep: 290_000_000, elapsed: 174, expected: 348) == 0.5,
+          "a kept full cache grows nothing: by time")
+    check(kosmicKrispReplayOwn(bytes: 900_000_000, baseBytes: 0, keep: 290_000_000, elapsed: 1, expected: 348) == 0.99, "never 100% while it runs")
+    check(abs(kosmicKrispReplayOwn(bytes: 300_000_000, baseBytes: 290_000_000, keep: 290_000_000, elapsed: 1, expected: 348) - 10.0 / 290) < 1e-9,
+          "an out-of-date cache kept after a Dota update does not read as done (2026-12-03)")
+    check(abs(kosmicKrispReplayOwn(bytes: 435_000_000, baseBytes: 290_000_000, keep: 290_000_000, elapsed: 1, expected: 348) - 0.5) < 1e-9,
+          "an out-of-date cache: the growth against a whole cache")
+    check(kosmicKrispReplayCount(own: 0.5, total: 351_929) == 175_964 && kosmicKrispReplayCount(own: 0.99, total: 100) == 99
+          && kosmicKrispReplayCount(own: 1, total: 100) == 99 && kosmicKrispReplayCount(own: 0, total: 0) == 0, "the replay's count")
+    check(prepareFontsPhaseSeconds.count == 3, "Prepare fonts: three phases")
     check(kosmicKrispMinutes(pipelines: 349_971) == 7 && kosmicKrispMinutes(pipelines: 1) == 2, "minutes scale with the list")
     check(grouped3(1_741_379) == "1,741,379" && grouped3(12) == "12" && grouped3(0) == "0", "grouped counts")
-    check(kosmicKrispNotice(failure: nil, seconds: 530, bytes: 6_656_506_132).hasPrefix("KosmicKrisp cache built in 9 min (6.7 GB)"), "done")
+    check(kosmicKrispNotice(failure: nil, seconds: 530, bytes: 6_656_506_132) == "KosmicKrisp cache built in 9 min (6.7 GB).", "done")
+    check(kosmicKrispNotice(failure: nil, seconds: 480, bytes: 290_121_963, before: "Shaders rebuilt in 712 s.")
+          == "Shaders rebuilt in 712 s; KosmicKrisp cache built in 8 min (290 MB).", "after the shader work: both in one line")
+    check(kosmicKrispNotice(failure: "the replay failed (exit 1)", seconds: 1, bytes: 0, before: "Shaders rebuilt in 712 s.")
+          == "Shaders rebuilt in 712 s; building the KosmicKrisp cache failed: the replay failed (exit 1).", "a failure after the work reads on")
     check(kosmicKrispNotice(failure: gameStartedDuringWork, seconds: 1, bytes: 0).contains("Dota 2 was started") &&
           kosmicKrispNotice(failure: "stopped", seconds: 1, bytes: 0).contains("kept"), "stopped: what was compiled is kept")
-    let guide = launchOptionGuide(.kosmicKrisp, executable: "/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher")
-    check(guide.steps.contains { $0.contains("\"/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher\" %command%") }, "the guide quotes the path")
-    check(guide.title == "KosmicKrisp needs Steam's launch option" && guide.intro?.contains("to give it the driver") == true &&
-          guide.steps.count == 4 && guide.steps[2].hasSuffix("it starts on KosmicKrisp; otherwise on MoltenVK.") &&
-          guide.steps[3] == "Back to MoltenVK: untick Use KosmicKrisp. The launch option can stay, or clear the field.",
-          "the KosmicKrisp guide's own words")
+    let guide = launchOptionGuide(executable: "/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher")
+    check(guide.copyText == "\"/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher\" %command%", "the guide quotes the path")
+    check(guide.title == "Set Steam's launch option once" && guide.steps.count == 2 && guide.okTitle == "Done, it's set" && guide.laterTitle == "Later",
+          "the shared guide: short, two steps, Done / Later")
 
     // the shim's configuration and the driver's manifest
     let conf = kosmicKrispShimConfig(loader: "/a b/l", icd: "/i", cache: "/c", device: "1b0203f0", log: "/l", fallback: "/m")
@@ -1209,6 +1257,192 @@ section("KosmicKrisp: the cache's key, the row, the start") {
     let manifest = kosmicKrispManifest(driver: "/x \"y\"/lib.dylib")
     let parsed = (try? JSONSerialization.jsonObject(with: Data(manifest.utf8))) as? [String: Any]
     check((parsed?["ICD"] as? [String: Any])?["library_path"] as? String == "/x \"y\"/lib.dylib", "the manifest is JSON with the path escaped")
+}
+
+section("the window's status rows: Game, Shader Cache (MoltenVK or KosmicKrisp), Metal Cache") {
+    check(statusRowLabels == ["Game", "Shader Cache", "Metal Cache"], "row labels")
+    var i = StatusInputs()
+    check(gameStatusRow(i) == StatusRow(text: "Dota 2 not found", ok: false) && shaderCacheStatusRow(i) == StatusRow(text: "-", ok: nil),
+          "no game")
+    i.gameFound = true; i.build = "6999"; i.blobBytes = 79_680_963; i.metalPresent = true
+    check(gameStatusRow(i) == StatusRow(text: "Dota 2 build 6999", ok: true), "the build is the Game row's value")
+    i.unavailable = "the ValveResourceFormat CLI"
+    check(gameStatusRow(i) == StatusRow(text: "Dota 2 build 6999; app incomplete: the ValveResourceFormat CLI", ok: false), "incomplete app")
+    i.unavailable = nil
+    check(shaderCacheStatusRow(i) == StatusRow(text: "valid, 79.7 MB", ok: true), "valid")
+    i.tierOnly = true
+    check(shaderCacheStatusRow(i).text == "valid, 79.7 MB (the first part; the full set is optional)", "first tier")
+    i.rebuildReason = "macOS was updated"
+    check(shaderCacheStatusRow(i) == StatusRow(text: "rebuild due: macOS was updated", ok: false), "rebuild due: orange")
+    i.rebuildReason = nil; i.updateDue = true
+    check(shaderCacheStatusRow(i) == StatusRow(text: "valid, 79.7 MB; an update check is due", ok: true), "update check due")
+    i.updateDue = false; i.heldBack = true
+    check(shaderCacheStatusRow(i).ok == false && shaderCacheStatusRow(i).text.hasPrefix("last rebuild failed"), "held back")
+    i.heldBack = false; i.tierOnly = false
+    check(metalStatusRow(i) == StatusRow(text: "present", ok: true), "Metal present")
+    // KosmicKrisp on: its cache
+    var k = KosmicKrispInputs(on: true, viaSteamOption: false, gameFound: true, mainReady: true, cache: .built(bytes: 290_121_963))
+    k.launchOption = .set
+    check(shaderCacheStatusRow(i, kosmicKrisp: k) == StatusRow(text: "KosmicKrisp, 290 MB; the next start through Steam uses it", ok: true),
+          "KosmicKrisp built, launch option set: green")
+    k.launchOption = .unknown
+    check(shaderCacheStatusRow(i, kosmicKrisp: k).ok == true, "launch option unknown: not counted against it")
+    k.launchOption = .notSet
+    check(shaderCacheStatusRow(i, kosmicKrisp: k) == StatusRow(text: "KosmicKrisp, 290 MB; no launch option in Steam, starts on MoltenVK", ok: false),
+          "launch option not set: orange, MoltenVK")
+    k.viaSteamOption = true
+    check(shaderCacheStatusRow(i, kosmicKrisp: k).text.hasSuffix("Dota 2 starts on it from this window"), "started by Steam")
+    k.mainReady = false
+    check(shaderCacheStatusRow(i, kosmicKrisp: k).ok == false && shaderCacheStatusRow(i, kosmicKrisp: k).text.contains("due first"), "MoltenVK caches due first")
+    k.mainReady = true; k.cache = .stale("macOS was updated")
+    check(shaderCacheStatusRow(i, kosmicKrisp: k) == StatusRow(text: "KosmicKrisp out of date (macOS was updated); starts on MoltenVK", ok: false), "stale")
+    k.cache = .notBuilt
+    check(shaderCacheStatusRow(i, kosmicKrisp: k) == StatusRow(text: "KosmicKrisp not built; the game starts on MoltenVK", ok: false), "not built")
+    k.on = false
+    check(shaderCacheStatusRow(i, kosmicKrisp: k) == StatusRow(text: "valid, 79.7 MB", ok: true), "KosmicKrisp off: MoltenVK's row")
+}
+
+section("the experimental rows' status dots") {
+    var k = KosmicKrispInputs(on: false, viaSteamOption: false, gameFound: true, mainReady: true, cache: .built(bytes: 1))
+    check(kosmicKrispStatusLight(k) == nil, "KosmicKrisp off: grey")
+    k.on = true; k.launchOption = .set
+    check(kosmicKrispStatusLight(k) == true, "on, built, launch option set: green")
+    k.launchOption = .notSet
+    check(kosmicKrispStatusLight(k) == false, "on, the launch option not set: orange")
+    k.cache = .notBuilt; k.launchOption = .set
+    check(kosmicKrispStatusLight(k) == false, "on, not built: orange")
+    k.gameFound = false
+    check(kosmicKrispStatusLight(k) == nil, "no game: grey")
+    var t = TextLibsInputs(on: true, viaSteamOption: false, gameFound: true, match: .matches)
+    t.launchOption = .set
+    check(textLibsStatusLight(t) == true, "text libraries on, launch option set: green")
+    t.launchOption = .otherCommand
+    check(textLibsStatusLight(t) == false, "another launch option: orange")
+    t.viaSteamOption = true
+    check(textLibsStatusLight(t) == true, "started by Steam: green")
+    t.match = .differs("libharfbuzz.dylib")
+    check(textLibsStatusLight(t) == false, "the game's files changed: orange")
+    t.match = nil
+    check(textLibsStatusLight(t) == nil, "not checked yet: grey")
+    t.match = .matches; t.on = false
+    check(textLibsStatusLight(t) == nil, "off: grey")
+}
+
+section("Apple's Metal cache per driver: which folder, the swap, a cut swap") {
+    check(metalLiveDriver(nil) == .moltenVK && metalLiveDriver("kk\n") == .kosmicKrisp && metalLiveDriver("x") == .moltenVK, "the marker")
+    check(metalRestingDriver(kosmicKrispOn: true, present: true, built: true, launchOption: .set) == .kosmicKrisp &&
+          metalRestingDriver(kosmicKrispOn: true, present: true, built: true, launchOption: .unknown) == .kosmicKrisp, "on, built, launch option: KosmicKrisp's")
+    check(metalRestingDriver(kosmicKrispOn: true, present: false, built: true, launchOption: .set) == .moltenVK &&
+          metalRestingDriver(kosmicKrispOn: false, present: true, built: true, launchOption: .set) == .moltenVK, "off or absent: MoltenVK's")
+    check(metalRestingDriver(kosmicKrispOn: true, present: true, built: false, launchOption: .set) == .moltenVK,
+          "on but not built: a start by Steam runs MoltenVK, so MoltenVK's rests")
+    check(metalRestingDriver(kosmicKrispOn: true, present: true, built: true, launchOption: .notSet) == .moltenVK &&
+          metalRestingDriver(kosmicKrispOn: true, present: true, built: true, launchOption: .otherCopy) == .moltenVK, "no launch option to this app: MoltenVK's")
+    check(metalDriverForWindowStart(kosmicKrispOn: false, present: true, launchOption: .set) == .moltenVK, "off: MoltenVK's before Steam's Play")
+    check(metalDriverForWindowStart(kosmicKrispOn: true, present: true, launchOption: .set) == nil &&
+          metalDriverForWindowStart(kosmicKrispOn: true, present: true, launchOption: .unknown) == nil, "on with the launch option: that start decides")
+    check(metalDriverForWindowStart(kosmicKrispOn: true, present: true, launchOption: .notSet) == .moltenVK &&
+          metalDriverForWindowStart(kosmicKrispOn: true, present: true, launchOption: .otherCommand) == .moltenVK, "on, no launch option: MoltenVK's")
+    let r = MetalSwapRecord(from: .moltenVK, to: .kosmicKrisp, hadLive: true, hadKept: true)
+    check(MetalSwapRecord.parse(r.text) == r && MetalSwapRecord.parse("from=mvk to=mvk live=1 kept=0") == nil && MetalSwapRecord.parse(nil) == nil
+          && MetalSwapRecord.parse("from=mvk to=kk live=2 kept=0") == nil, "the record round-trips; nonsense is refused")
+    // a new swap, and a swap cut after each step: the remaining steps
+    check(metalSwapSteps(r, live: true, keptFrom: false, keptTo: true) == [.liveToKept, .keptToLive, .commit], "new: both moves, then commit")
+    check(metalSwapSteps(r, live: false, keptFrom: true, keptTo: true) == [.keptToLive, .commit], "cut after the first move")
+    check(metalSwapSteps(r, live: true, keptFrom: true, keptTo: false) == [.commit], "cut after both moves: commit only")
+    check(metalSwapSteps(r, live: true, keptFrom: true, keptTo: true) == [.removeLive, .keptToLive, .commit],
+          "a live folder made after the first move goes before the kept one comes in")
+    let noKept = MetalSwapRecord(from: .moltenVK, to: .kosmicKrisp, hadLive: true, hadKept: false)
+    check(metalSwapSteps(noKept, live: true, keptFrom: false, keptTo: false) == [.liveToKept, .commit], "no kept folder of `to`: the live goes aside, macOS makes a new one")
+    check(metalSwapSteps(noKept, live: true, keptFrom: true, keptTo: false) == [.commit], "...cut after it: a new live folder is `to`'s")
+    let noLive = MetalSwapRecord(from: .kosmicKrisp, to: .moltenVK, hadLive: false, hadKept: true)
+    check(metalSwapSteps(noLive, live: false, keptFrom: false, keptTo: true) == [.keptToLive, .commit], "no live folder: only the kept one comes in")
+    check(metalSwapSteps(noLive, live: true, keptFrom: false, keptTo: false) == [.commit], "...cut after it: commit")
+    check(metalSwapSteps(MetalSwapRecord(from: .kosmicKrisp, to: .moltenVK, hadLive: false, hadKept: false), live: false, keptFrom: false, keptTo: false) == [.commit],
+          "neither folder: commit only")
+    // the Metal Cache row
+    check(metalStatusText(present: true, live: .kosmicKrisp, otherKept: true) == "present, KosmicKrisp's; MoltenVK's kept aside", "KosmicKrisp's live")
+    check(metalStatusText(present: false, live: .moltenVK, otherKept: false) == "empty (MoltenVK's)", "empty")
+    var i = StatusInputs(gameFound: true, metalPresent: true)
+    check(metalStatusRow(i) == StatusRow(text: "present", ok: true), "without KosmicKrisp: as before")
+    i.metalLive = .kosmicKrisp; i.liveMetalPresent = false; i.otherMetalKept = true
+    check(metalStatusRow(i) == StatusRow(text: "empty (KosmicKrisp's); MoltenVK's kept aside", ok: true), "MoltenVK's kept: green")
+}
+
+section("Launch settings: the guide once, the confirmation, the merge, the threads, the texts") {
+    // L1: shown by itself once, never when set, never in a window Steam started or the preview
+    check(launchOptionGuideAutoShow(shown: false, state: .notSet, viaSteamOption: false, preview: false), "first opening, not set: shown")
+    check(launchOptionGuideAutoShow(shown: false, state: .unknown, viaSteamOption: false, preview: false), "unknown: shown")
+    check(!launchOptionGuideAutoShow(shown: false, state: .set, viaSteamOption: false, preview: false), "set: not shown")
+    check(!launchOptionGuideAutoShow(shown: true, state: .notSet, viaSteamOption: false, preview: false), "once only")
+    check(!launchOptionGuideAutoShow(shown: false, state: .notSet, viaSteamOption: true, preview: false) &&
+          !launchOptionGuideAutoShow(shown: false, state: .notSet, viaSteamOption: false, preview: true), "not when Steam started it, not in the preview")
+    check(!launchOptionGuideOnSwitch(on: true, viaSteamOption: false, state: .set), "turned on with the launch option set: no sheet")
+    check(launchOptionGuideOnSwitch(on: true, viaSteamOption: false, state: .notSet) && launchOptionGuideOnSwitch(on: true, viaSteamOption: false, state: .unknown),
+          "turned on, not set or unknown: the steps")
+    check(!launchOptionGuideOnSwitch(on: false, viaSteamOption: false, state: .notSet) && !launchOptionGuideOnSwitch(on: true, viaSteamOption: true, state: .notSet),
+          "turned off, or in a window Steam started: none")
+    check(!launchOptionGuideOnSwitch(on: true, viaSteamOption: false, state: launchOptionEffective(.unknown, confirmed: true)),
+          "after Done, it's set: not again while Steam's file cannot be read")
+    check(launchOptionEffective(.unknown, confirmed: true) == .set && launchOptionEffective(.unknown, confirmed: false) == .unknown,
+          "Done, it's set counts while Steam's file cannot be read")
+    check(launchOptionEffective(.notSet, confirmed: true) == .notSet && launchOptionEffective(.otherCommand, confirmed: true) == .otherCommand &&
+          launchOptionEffective(.otherCopy, confirmed: true) == .otherCopy, "a reading of Steam's file wins over the confirmation")
+    check(steamOptionThreads("\"/x/Dota2Launcher\" %command% -novid -threads 6") == 6 && steamOptionThreads("-threads") == nil &&
+          steamOptionThreads("-novid") == nil && steamOptionThreads("-threads x") == nil, "-threads in Steam's own options")
+    // L2-L4: every setting off by default; the arguments in a fixed order; the HUD in the environment only
+    let off = launchSettings(bool: { _ in false }, threads: 0)
+    check(off == LaunchSettings() && !off.anyOn && launchSettingsArguments(off).isEmpty && launchSettingsEnvironment(off).isEmpty, "all off by default")
+    let all = launchSettings(bool: { _ in true }, threads: 8)
+    check(launchSettingsArguments(all) == ["-novid", "-threads", "8", "-prewarm_panorama", "-console"], "every argument, in order")
+    check(!launchSettingsArguments(all).contains("-prewarm") && !launchSettingsArguments(all).contains("+map_enable_background_maps"),
+          "nothing the game's build does not have (FINDINGS 2026-12-02)")
+    check(launchSettingsEnvironment(all) == ["MTL_HUD_ENABLED": "1"] && !launchSettingsArguments(LaunchSettings(metalHUD: true)).contains { $0.contains("MTL") },
+          "the Metal HUD: the environment, not an argument")
+    check(launchSettings(bool: { _ in false }, threads: -3).threads == 0, "a nonsense thread count is unset")
+    check(launchSwitches.map(\.key) == ["launchMetalHUD", "launchNovid", "launchPrewarmPanorama", "launchConsole"] &&
+          Set(launchSwitches.map(\.key)).count == launchSwitches.count, "the switches' keys, distinct")
+    check(launchSwitches.allSatisfy { !$0.description.contains("\n") && $0.description.count <= 90 }, "one-line descriptions")
+    // the merge with Steam's own options
+    check(mergeLaunchArguments(["-novid", "-console"], all) == ["-novid", "-console", "-threads", "8", "-prewarm_panorama"],
+          "a flag Steam's options hold is not added twice")
+    check(mergeLaunchArguments(["-threads", "6", "-high"], LaunchSettings(threads: 8)) == ["-high", "-threads", "8"], "the app's -threads replaces Steam's")
+    check(mergeLaunchArguments(["-threads", "6"], LaunchSettings(novid: true)) == ["-threads", "6", "-novid"], "unset threads: Steam's stays")
+    check(mergeLaunchArguments(["-threads"], LaunchSettings(threads: 4)) == ["-threads", "4"], "a -threads with no value is replaced")
+    let game = "/S/steamapps/common/dota 2 beta/game/dota.sh"
+    check(launchCommandWithSettings([game, "-x"], LaunchSettings(novid: true)) == [game, "-x", "-novid"], "Steam's command gets them")
+    check(launchCommandWithSettings(["/usr/bin/other", "-x"], LaunchSettings(novid: true)) == ["/usr/bin/other", "-x"], "an unknown command is left alone")
+    check(launchCommandWithSettings([game, "-x"], LaunchSettings(metalHUD: true)) == [game, "-x"], "the HUD alone adds no argument")
+    // with game-launch: the merged arguments go after its four fixed ones
+    let merged = launchCommandWithSettings([game, "-x"], LaunchSettings(console: true))
+    check(steamGameCommand(merged).map { gameLaunchArguments(launcher: "/gl", game: $0.game, shim: "/s", libraries: nil, arguments: $0.arguments) }
+          == ["/gl", "/S/steamapps/common/dota 2 beta/game", "/s", "-", "-x", "-console"], "game-launch gets them too")
+    // the threads popup and the texts
+    let choices = launchThreadsChoices(logicalCPUs: 12)
+    check(choices.count == 13 && choices[0] == "Unset" && choices[1] == "1" && choices[8] == "8 (measured)" && choices[12] == "12", "Unset, then 1...12, 8 marked")
+    check(launchThreadsChoices(logicalCPUs: 4) == ["Unset", "1", "2", "3", "4"], "a smaller Mac: no 8")
+    check(launchThreadsDescription(steam: nil).contains("Best measured: 8") && launchThreadsDescription(steam: 6).hasSuffix("Steam's options hold -threads 6; a choice here replaces it."),
+          "the threads line, and Steam's own -threads")
+    check(launchSettingsStatus(anyOn: false, state: .set).ok == nil, "none on: grey")
+    check(launchSettingsStatus(anyOn: true, state: .set).ok == true && launchSettingsStatus(anyOn: true, state: .notSet).ok == false &&
+          launchSettingsStatus(anyOn: true, state: .unknown).ok == false, "on: green when set, orange otherwise")
+    check(launchSettingsLog(off) == nil && launchSettingsLog(LaunchSettings(metalHUD: true, novid: true)) == "launch settings: -novid MTL_HUD_ENABLED=1", "the log line")
+}
+
+section("Close the app after Dota starts") {
+    check(quitAfterStartKey == "quitAfterStart", "its key")
+    check(quitAfterStartNow(setting: true, preview: false, startedByApp: true, gameRunning: true, watchingFirstStart: false, busy: false, stopping: false),
+          "the game the app started runs: quit")
+    check(!quitAfterStartNow(setting: false, preview: false, startedByApp: true, gameRunning: true, watchingFirstStart: false, busy: false, stopping: false), "off")
+    check(!quitAfterStartNow(setting: true, preview: false, startedByApp: true, gameRunning: false, watchingFirstStart: false, busy: false, stopping: false),
+          "asked Steam, not running yet: stay")
+    check(!quitAfterStartNow(setting: true, preview: false, startedByApp: true, gameRunning: true, watchingFirstStart: true, busy: false, stopping: false),
+          "the first start is watched: after it ends")
+    check(!quitAfterStartNow(setting: true, preview: false, startedByApp: false, gameRunning: true, watchingFirstStart: false, busy: false, stopping: false),
+          "started elsewhere: stay")
+    check(!quitAfterStartNow(setting: true, preview: true, startedByApp: true, gameRunning: true, watchingFirstStart: false, busy: false, stopping: false), "preview")
+    check(!quitAfterStartNow(setting: true, preview: false, startedByApp: true, gameRunning: true, watchingFirstStart: false, busy: true, stopping: false), "work runs")
+    check(quitAfterStartTip.contains("next time the app opens"), "the tooltip says the check after the game waits")
 }
 
 section("the start through the launch option: game-launch's arguments, debugger hooks") {
@@ -1262,7 +1496,8 @@ section("text libraries: known.txt, the game's files, the row, the start") {
     check(textLibsMatch(known: short, game: game) == .unknown, "a list without one of the ten: unknown")
     var old = known; old["libgmodule-2.0.dylib"] = nil; old["libgthread-2.0.dylib"] = nil
     check(textLibsMatch(known: old, game: game) == .unknown, "a known.txt of the earlier build (eight files): unknown")
-    check(textLibsMatchText(.matches) == "match known.txt" && textLibsMatchText(.differs("x")) == "differ from known.txt (x)" &&
+    check(textLibsMatchText(.matches) == "match known.txt" &&
+          textLibsMatchText(.differs("x")) == "differ from known.txt (x); this copy of the app cannot check them" &&
           textLibsMatchText(.unknown) == "could not be read", "--textlibs words")
 
     // takes effect only with the libraries, on, through the launch option, the files as known, no debugger hook
@@ -1337,15 +1572,261 @@ section("text libraries: known.txt, the game's files, the row, the start") {
     let all = [ready, TextLibsInputs(on: true, viaSteamOption: true, gameFound: true, match: .unknown)]
     check(all.allSatisfy { textLibsTakeEffect($0, helpers: true) == (textLibsNotUsedLog($0) == nil) }, "a line exactly when an option that is on is not used")
 
-    // the launch option's guide in this row's words
-    let guide = launchOptionGuide(.textLibs, executable: "/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher")
-    check(guide.title == "The optimised text libraries need Steam's launch option" && guide.intro?.contains("to give it the libraries") == true,
-          "its title and why")
-    check(guide.steps.count == 4 && guide.steps[1].contains("\"/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher\" %command%") &&
-          guide.steps[2].contains("With Use the optimised text libraries ticked") && guide.steps[3].hasPrefix("Back to the game's own text libraries"),
-          "the same launch option, its own wording")
-    check(guide != launchOptionGuide(.kosmicKrisp, executable: "/x") && guide.steps[0] == launchOptionGuide(.kosmicKrisp, executable: "/x").steps[0],
-          "one launch option, two texts")
+}
+
+// A 64-bit Mach-O as the linker writes one, small: the header, LC_ID_DYLIB, one LC_LOAD_DYLIB per library, LC_SYMTAB,
+// then the symbols and their names. `symbols`: (name, type, desc). Little endian.
+func machOFixture(cpu: UInt32 = machOCPUx86_64, twoLevel: Bool = true, id: String? = "@rpath/libx.dylib", current: UInt32 = 0x0e11_0800,
+                  dylibs: [(String, UInt32)] = [], symbols: [(String, UInt8, UInt16)]) -> Data {
+    var d = Data()
+    func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    func dylibSize(_ name: String) -> Int { (24 + name.utf8.count + 1 + 7) / 8 * 8 }
+    let commands = (id == nil ? 0 : 1) + dylibs.count + 1
+    let sizeofcmds = (id.map(dylibSize) ?? 0) + dylibs.reduce(0) { $0 + dylibSize($1.0) } + 24
+    u32(0xfeed_facf); u32(cpu); u32(3); u32(6); u32(UInt32(commands)); u32(UInt32(sizeofcmds)); u32(twoLevel ? 0x80 | 0x4 : 0x4); u32(0)
+    func dylib(_ cmd: UInt32, _ name: String, current: UInt32, compatibility: UInt32) {
+        let size = dylibSize(name)
+        u32(cmd); u32(UInt32(size)); u32(24); u32(2); u32(current); u32(compatibility)
+        d.append(contentsOf: Array(name.utf8)); d.append(contentsOf: [UInt8](repeating: 0, count: size - 24 - name.utf8.count))
+    }
+    if let id = id { dylib(0xd, id, current: current, compatibility: 0x0e11_0000) }
+    for (name, compatibility) in dylibs { dylib(0xc, name, current: 0, compatibility: compatibility) }
+    var strings = Data([0x20, 0]) // index 0 is " " as the linker writes it
+    var offsets: [UInt32] = []
+    for (name, _, _) in symbols { offsets.append(UInt32(strings.count)); strings.append(contentsOf: Array(name.utf8) + [0]) }
+    let symoff = 32 + sizeofcmds
+    let stroff = symoff + 16 * symbols.count
+    u32(0x2); u32(24); u32(UInt32(symoff)); u32(UInt32(symbols.count)); u32(UInt32(stroff)); u32(UInt32(strings.count))
+    for (i, (_, type, desc)) in symbols.enumerated() {
+        u32(offsets[i]); d.append(type); d.append(type & 0x0e == 0xe ? 1 : 0); u16(desc)
+        for _ in 0..<8 { d.append(0) } // n_value
+    }
+    d.append(strings)
+    return d
+}
+
+// A universal file of `slices` (big-endian headers; each slice at a 4 KiB boundary).
+func fatFixture(_ slices: [(UInt32, Data)]) -> Data {
+    var d = Data()
+    func be(_ v: UInt32) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
+    be(0xcafe_babe); be(UInt32(slices.count))
+    var offset = 4096
+    var placed: [(Int, Data)] = []
+    for (cpu, data) in slices {
+        be(cpu); be(3); be(UInt32(offset)); be(UInt32(data.count)); be(12)
+        placed.append((offset, data)); offset += (data.count + 4095) / 4096 * 4096
+    }
+    for (at, data) in placed { d.append(Data(count: at - d.count)); d.append(data) }
+    return d
+}
+
+section("text libraries: the Mach-O reader (nm and otool in the app)") {
+    let ext: UInt8 = 0x0f      // N_SECT | N_EXT: an exported name
+    let undef: UInt8 = 0x01    // N_UNDF | N_EXT: an import
+    let local: UInt8 = 0x0e    // N_SECT, not external
+    let stab: UInt8 = 0x24     // a debugger entry (N_FUN)
+    let symbols: [(String, UInt8, UInt16)] = [("_pango_layout_new", ext, 0), ("_pango_private", local, 0), ("_debug", stab, 0),
+                                               ("_FcInit", undef, 0x0100), ("_g_free", undef, 0x0200), ("_maybe", undef, 0x0140),
+                                               ("_flat", undef, 0xfe00), ("_abs", 0x03, 0)]
+    let dylibs: [(String, UInt32)] = [("@loader_path/libfontconfig.dylib", 0), ("@loader_path/libglib-2.0.dylib", 0x10000)]
+    let data = machOFixture(id: "@rpath/libpango-1.0.dylib", dylibs: dylibs, symbols: symbols)
+    guard let image = machOImage(data) else { check(false, "a thin x86_64 library is read"); return }
+    check(image.exports == ["_pango_layout_new", "_abs"], "exports: external and defined, no local or debugger names")
+    check(image.imports == [MachOImport(name: "_FcInit", library: "libfontconfig.dylib", weak: false),
+                            MachOImport(name: "_g_free", library: "libglib-2.0.dylib", weak: false),
+                            MachOImport(name: "_maybe", library: "libfontconfig.dylib", weak: true),
+                            MachOImport(name: "_flat", library: nil, weak: false)], "imports: the library by ordinal, weak references, flat lookup")
+    check(image.id == MachODylib(path: "@rpath/libpango-1.0.dylib", currentVersion: 0x0e11_0800, compatibilityVersion: 0x0e11_0000) &&
+          image.twoLevel && image.fileType == 6, "the install name, versions, two-level, a library")
+    check(image.dylibs.map(\.leaf) == ["libfontconfig.dylib", "libglib-2.0.dylib"] && image.dylibs[1].compatibilityVersion == 0x10000,
+          "loaded libraries in order, by leaf name")
+    check(machOImage(data, cpu: machOCPUarm64) == nil, "another CPU's thin image: nil")
+    let flat = machOImage(machOFixture(twoLevel: false, dylibs: dylibs, symbols: symbols))
+    check(flat?.twoLevel == false && flat?.imports.allSatisfy { $0.library == nil } == true, "not two-level: no library for any import")
+    let arm = machOFixture(cpu: machOCPUarm64, id: "@rpath/arm.dylib", symbols: [("_arm_only", ext, 0)])
+    let fat = fatFixture([(machOCPUarm64, arm), (machOCPUx86_64, data)])
+    check(machOImage(fat) == image, "universal: the x86_64 slice")
+    check(machOImage(fat, cpu: machOCPUarm64)?.exports == ["_arm_only"], "universal: the arm64 slice when asked")
+    check(machOImage(fatFixture([(machOCPUarm64, arm)])) == nil, "universal without x86_64: nil")
+    var damaged = 0
+    for cut in [0, 3, 16, 31, 40, 100, data.count / 2, data.count - 1] where machOImage(data.prefix(cut)) != nil { damaged += 1 }
+    check(damaged == 0, "a truncated image: nil, never a crash")
+    var bad = data; bad[20] = 0xff; bad[21] = 0xff // sizeofcmds beyond the file
+    check(machOImage(bad) == nil && machOImage(Data("#!/bin/sh\n".utf8)) == nil && machOImage(Data()) == nil, "foreign or damaged: nil")
+    let symoff = 32 + Int(data[20]) + Int(data[21]) << 8 // the first symbol's n_strx, past the string table: it is skipped
+    var wild = data; wild[symoff] = 0xff; wild[symoff + 1] = 0xff
+    check(machOImage(wild)?.exports == ["_abs"], "a symbol with a bad name offset is skipped, the rest read")
+    check(MachODylib(path: "libz.dylib", currentVersion: 0, compatibilityVersion: 0).leaf == "libz.dylib", "a bare name is its own leaf")
+}
+
+section("text libraries: the app's own check after a Dota update") {
+    let five = ["libharfbuzz.dylib", "libfontconfig.dylib", "libfreetype.dylib", "libpango-1.0.dylib", "libpangoft2-1.0.dylib"]
+    let digest = { (c: Character) in String(repeating: c, count: 64) }
+    var known: [String: String] = [:]
+    for name in textLibsGameFiles { known[name] = digest("1") }
+    var game = known
+    check(textLibsChangedFiles(known: known, game: game) == [] && textLibsSelfCheckPlan([], gateAvailable: true) == .none, "nothing changed")
+    check(textLibsChangedFiles(known: known, game: nil) == nil && textLibsSelfCheckPlan(nil, gateAvailable: true) == .none, "unknown: no check")
+    game[textLibsPanoramaFile] = digest("2")
+    let panoramaOnly = textLibsChangedFiles(known: known, game: game)
+    check(panoramaOnly == [textLibsPanoramaFile] && textLibsSelfCheckPlan(panoramaOnly, gateAvailable: false) == .symbols,
+          "only Panorama's text layer: the symbol check, also without the gate")
+    game["libpango-1.0.dylib"] = digest("2")
+    let both = textLibsChangedFiles(known: known, game: game)
+    check(both == ["libpango-1.0.dylib", textLibsPanoramaFile] && textLibsSelfCheckPlan(both, gateAvailable: true) == .gate &&
+          textLibsSelfCheckPlan(both, gateAvailable: false) == .unavailable, "a library changed: the gate, or nothing to check with")
+    check(textLibsSelfCheckPlan(["libglib-2.0.dylib"], gateAvailable: true) == .gate, "GLib changed: the gate")
+    check(textLibsGLibFiles.allSatisfy { textLibsGameFiles.contains($0) } && textLibsGameFiles.contains(textLibsPanoramaFile) &&
+          Set(textLibsGLibFiles + five + [textLibsPanoramaFile]) == Set(textLibsGameFiles), "the ten: five replaced, four GLib, Panorama's")
+
+    // the key: the game's files, the app's libraries, the check's version
+    var ours: [String: String] = [:]
+    for name in five { ours[name] = digest("a") }
+    let key = textLibsCheckKey(game: game, ours: ours)
+    var game2 = game; game2["libfreetype.dylib"] = digest("3")
+    var ours2 = ours; ours2["libpango-1.0.dylib"] = digest("b")
+    check(key.count == 16 && key == textLibsCheckKey(game: game, ours: ours), "a key of 16 hex digits, the same for the same files")
+    check(key != textLibsCheckKey(game: game2, ours: ours) && key != textLibsCheckKey(game: game, ours: ours2), "another game build or other libraries: another key")
+    var upper = game; upper["libpango-1.0.dylib"] = digest("2").uppercased()
+    check(textLibsCheckKey(game: upper, ours: ours) == key, "digests in any case")
+
+    // the outcomes kept in the data folder
+    let pass = TextLibsCheckRecord(key: key, passed: true, kind: "symbols", date: "2026-12-03T10:00:00Z", detail: "103 names\tall there")
+    let text = textLibsRecordsText(nil, adding: pass)
+    check(text.split(separator: "\n").count == 1 && text.hasSuffix("\n"), "one line")
+    var parsed = textLibsRecordsParse(text)[key]
+    check(parsed?.passed == true && parsed?.kind == "symbols" && parsed?.detail == "103 names all there", "read back (a tab in the detail flattened)")
+    let fail = TextLibsCheckRecord(key: key, passed: false, kind: "gate", date: "d", detail: "the Pango pairs differ")
+    let replaced = textLibsRecordsText(text + "garbage\nnot\ta\trecord\tat\tall\n", adding: fail)
+    parsed = textLibsRecordsParse(replaced)[key]
+    check(replaced.split(separator: "\n").count == 1 && parsed?.passed == false && parsed?.detail == "the Pango pairs differ",
+          "the same key replaced; foreign lines dropped")
+    var many: String? = nil
+    for n in 0..<20 { many = textLibsRecordsText(many, adding: TextLibsCheckRecord(key: String(format: "%016x", n), passed: true, kind: "gate", date: "d", detail: "x")) }
+    let kept = textLibsRecordsParse(many)
+    check(kept.count == 16 && kept[String(format: "%016x", 19)] != nil && kept[String(format: "%016x", 3)] == nil, "the last 16 kept")
+    check(textLibsRecordsParse(nil).isEmpty && textLibsRecordsParse("x\tpass\tsymbols\td\te\n").isEmpty, "no file, a short key: nothing")
+
+    // the match after the check
+    check(textLibsMatchAfterCheck(changed: [], plan: .none, record: nil, running: false) == .matches, "nothing changed: matches")
+    check(textLibsMatchAfterCheck(changed: ["libpango-1.0.dylib"], plan: .unavailable, record: nil, running: false) == .differs("libpango-1.0.dylib"),
+          "no gate in the app: changed, off")
+    check(textLibsMatchAfterCheck(changed: [textLibsPanoramaFile], plan: .symbols, record: pass, running: false) == .accepted(textLibsPanoramaFile, "symbols"),
+          "a passed check: accepted")
+    check(textLibsMatchAfterCheck(changed: ["libpango-1.0.dylib"], plan: .gate, record: fail, running: false) ==
+          .incompatible("libpango-1.0.dylib", "the Pango pairs differ"), "a failed check: not compatible, with why")
+    check(textLibsMatchAfterCheck(changed: ["libpango-1.0.dylib"], plan: .gate, record: nil, running: false) == .due("libpango-1.0.dylib") &&
+          textLibsMatchAfterCheck(changed: ["libpango-1.0.dylib"], plan: .gate, record: nil, running: true) == .checking("libpango-1.0.dylib"),
+          "no outcome yet: due, or checking while the gate runs")
+    check(TextLibsMatch.matches.usable && TextLibsMatch.accepted("x", "gate").usable && !TextLibsMatch.due("x").usable &&
+          !TextLibsMatch.checking("x").usable && !TextLibsMatch.incompatible("x", "y").usable && !TextLibsMatch.differs("x").usable &&
+          !TextLibsMatch.unknown.usable, "only known or accepted files are used")
+    check(textLibsGateDue(.due("x"), on: true, gameRunning: false, busy: false), "due, on, Dota 2 closed, idle: the gate starts")
+    check(!textLibsGateDue(.due("x"), on: false, gameRunning: false, busy: false) && !textLibsGateDue(.due("x"), on: true, gameRunning: true, busy: false) &&
+          !textLibsGateDue(.due("x"), on: true, gameRunning: false, busy: true) && !textLibsGateDue(.checking("x"), on: true, gameRunning: false, busy: false) &&
+          !textLibsGateDue(nil, on: true, gameRunning: false, busy: false), "off, Dota 2 running, work running, already checking: it waits")
+
+    // the symbol checks on images (as MachO.swift reads them)
+    func lib(_ name: String, exports: Set<String>, imports: [MachOImport] = [], current: UInt32 = 0x0e11_0800) -> MachOImage {
+        MachOImage(fileType: 6, twoLevel: true, id: MachODylib(path: "@rpath/" + name, currentVersion: current, compatibilityVersion: 0),
+                   dylibs: [], exports: exports, imports: imports)
+    }
+    var mine: [String: MachOImage] = [:]
+    for name in five { mine[name] = lib(name, exports: ["_\(name)_a", "_\(name)_b"], imports: [MachOImport(name: "_g_free", library: "libglib-2.0.dylib", weak: false)]) }
+    mine["libpango-1.0.dylib"]!.imports.append(MachOImport(name: "_g_object_ref", library: "libgobject-2.0.dylib", weak: false))
+    var panorama = MachOImage(fileType: 6, twoLevel: true, id: nil,
+                              dylibs: ["@loader_path/libpango-1.0.dylib", "@loader_path/libfreetype.dylib", "@rpath/libtier0.dylib"].map {
+                                  MachODylib(path: $0, currentVersion: 0, compatibilityVersion: 0) },
+                              exports: ["_PanoramaText"],
+                              imports: [MachOImport(name: "_libpango-1.0.dylib_a", library: "libpango-1.0.dylib", weak: false),
+                                        MachOImport(name: "_libpango-1.0.dylib_b", library: "libpango-1.0.dylib", weak: false),
+                                        MachOImport(name: "_libfreetype.dylib_a", library: "libfreetype.dylib", weak: false),
+                                        MachOImport(name: "_Tier0", library: "libtier0.dylib", weak: false)])
+    var r = textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: nil)
+    check(r.problems.isEmpty && r.facts == ["libpanorama_text_pango.dylib imports 3 names from the app's libraries (1 from FreeType, 2 from Pango)"],
+          "Panorama's imports all exported: compatible; the facts count them")
+    panorama.imports.append(MachOImport(name: "_pango_new_in_7004", library: "libpango-1.0.dylib", weak: true))
+    r = textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: nil)
+    check(r.problems == ["the app's libpango-1.0.dylib does not export 1 of the 3 names libpanorama_text_pango.dylib imports from it: _pango_new_in_7004"],
+          "a name the app's library lacks (weak or not): not compatible, named")
+    panorama.imports.removeLast()
+    panorama.dylibs.append(MachODylib(path: "@loader_path/libharfbuzz.0.dylib", currentVersion: 0, compatibilityVersion: 0))
+    check(textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: nil).problems ==
+          ["libpanorama_text_pango.dylib loads libharfbuzz.0.dylib, which the app's check does not know"], "a text library under a new name")
+    panorama.dylibs.removeLast()
+    panorama.dylibs[0].compatibilityVersion = 0x0f00_0000
+    check(textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: nil).problems.first?.contains("compatibility version") == true,
+          "a newer compatibility version than the app's library has")
+    panorama.dylibs[0].compatibilityVersion = 0
+    panorama.twoLevel = false
+    check(textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: nil).problems.first?.contains("not linked two-level") == true,
+          "flat namespace: cannot tell")
+    panorama.twoLevel = true
+    check(textLibsSymbolCheck(carried: five, ours: mine, panorama: nil, game: nil).problems == ["libpanorama_text_pango.dylib could not be read as an x86_64 library"],
+          "Panorama's file not readable")
+    var missingOne = mine; missingOne["libfreetype.dylib"] = nil
+    check(textLibsSymbolCheck(carried: five, ours: missingOne, panorama: panorama, game: nil).problems == ["the app's libfreetype.dylib could not be read"],
+          "one of the app's libraries not readable")
+    // the gate's symbol checks: the same exports as the game's copies, GLib imports in the game's GLib
+    var theirs: [String: MachOImage] = [:]
+    for name in five { theirs[name] = lib(name, exports: mine[name]!.exports) }
+    theirs["libglib-2.0.dylib"] = lib("libglib-2.0.dylib", exports: ["_g_free"])
+    theirs["libgobject-2.0.dylib"] = lib("libgobject-2.0.dylib", exports: ["_g_object_ref"])
+    r = textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: theirs)
+    check(r.problems.isEmpty && r.facts.count == 4 && r.facts[1] == "5 of the app's 5 libraries export the same names as the game's copies" &&
+          r.facts[2] == "the 1 name they import from GLib is in the game's copy", "the gate's symbol checks pass")
+    theirs["libpango-1.0.dylib"]!.exports.insert("_pango_new_in_7004")
+    theirs["libgobject-2.0.dylib"]!.exports = []
+    r = textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: theirs)
+    check(r.problems == ["the app's libpango-1.0.dylib lacks 1 the game's copy exports (_pango_new_in_7004)",
+                         "the game's libgobject-2.0.dylib does not export 1 of the names the app's libraries import from it: _g_object_ref"],
+          "a new Pango export and a GLib name gone: not compatible, both named")
+    theirs["libglib-2.0.dylib"] = nil
+    check(textLibsSymbolCheck(carried: five, ours: mine, panorama: panorama, game: theirs).problems.contains("the game's libglib-2.0.dylib could not be read as an x86_64 library"),
+          "the game's GLib not readable")
+
+    // what gate.sh ended with
+    let summary = "pairs=16\nfonts=34\ncases=117\nsets=1148\nfontfiles=41\nprewarm=1\n"
+    check(textLibsGateOutcome(status: 0, output: "", stoppedBy: nil, summary: summary) ==
+          .passed("16 Pango pairs, 117 Pango cases and 1148 FreeType glyph sets of 41 fonts identical with the game's libraries, cold and with the font pre-warm"),
+          "passed: what it compared")
+    check(textLibsGateOutcome(status: 0, output: "", stoppedBy: nil, summary: nil) == .notRun("the gate ended without its summary"), "no summary: not run")
+    check(textLibsGateOutcome(status: 1, output: "=== textlibs gate: Pango pairs\n  x\ntextlibs gate: FAILED: the Pango pairs differ\n", stoppedBy: nil, summary: nil) ==
+          .failed("the Pango pairs differ"), "failed: its reason")
+    check(textLibsGateOutcome(status: 1, output: "", stoppedBy: nil, summary: nil) == .failed("the gate failed without saying why"), "failed silently")
+    check(textLibsGateOutcome(status: 1, output: "textlibs gate: FAILED: x\n", stoppedBy: "Dota 2 started", summary: summary) == .notRun("Dota 2 started"),
+          "stopped: not run, whatever it printed")
+    check(textLibsGateOutcome(status: 2, output: "usage", stoppedBy: nil, summary: nil) == .notRun("the gate could not run (exit 2)"), "wrong arguments: not run")
+
+    // the row, the start, --textlibs and the log
+    var i = TextLibsInputs(on: true, viaSteamOption: true, gameFound: true, match: .accepted(textLibsPanoramaFile, "symbols"))
+    check(textLibsTakeEffect(i, helpers: true) && textLibsStatusLight(i) == true && textLibsNotUsedLog(i) == nil &&
+          textLibsStatus(i) == "On: Dota 2 starts with the optimised text libraries from this window.", "accepted: used, green, the usual words")
+    i.match = .due("libpango-1.0.dylib")
+    check(!textLibsTakeEffect(i, helpers: true) && textLibsStatusLight(i) == false &&
+          textLibsStatus(i) == "Dota 2's text libraries changed (libpango-1.0.dylib); the app checks its own against them when it is idle and Dota 2 is closed." &&
+          textLibsNotUsedLog(i)?.contains("has not checked its own against them yet") == true, "due: the game's own, orange, says when")
+    i.on = false
+    check(textLibsStatus(i) == "Dota 2's text libraries changed (libpango-1.0.dylib); the app checks its own against them when the option is on." &&
+          textLibsStatusLight(i) == nil && textLibsNotUsedLog(i) == nil, "due, off: checked once on")
+    i.on = true; i.match = .checking("libpango-1.0.dylib")
+    check(!textLibsTakeEffect(i, helpers: true) && textLibsStatusLight(i) == nil &&
+          textLibsStatus(i) == "Dota 2's text libraries changed (libpango-1.0.dylib); checking the app's against them...", "checking: grey")
+    i.match = .incompatible("libpango-1.0.dylib", "the Pango pairs differ")
+    check(!textLibsTakeEffect(i, helpers: true) && textLibsStatusLight(i) == false &&
+          textLibsStatus(i) == "Dota 2's text libraries changed (libpango-1.0.dylib) and the app's do not match them; off until the app is updated." &&
+          textLibsNotUsedLog(i)?.contains("(the Pango pairs differ)") == true, "not compatible: off until updated, the log says why")
+    check(textLibsMatchText(.accepted("p", "symbols")).hasSuffix("(the names libpanorama_text_pango.dylib imports)") &&
+          textLibsMatchText(.accepted("p", "gate")).hasSuffix("(symbols and the gate's behaviour checks)") &&
+          textLibsMatchText(.incompatible("p", "why")) == "differ from known.txt (p); not compatible: why" &&
+          textLibsMatchText(.due("p")).contains("not checked by the app yet"), "--textlibs words of the own check")
+    check(textLibsCheckLog(changed: [textLibsPanoramaFile], kind: "symbols", facts: ["103 names"], problems: []) ==
+          "textlibs: Dota 2's text files differ from known.txt (libpanorama_text_pango.dylib); the app's symbol check: 103 names; compatible, kept for this build of the game",
+          "the log: passed")
+    check(textLibsCheckLog(changed: ["a", "b"], kind: "gate", facts: ["x"], problems: [], gatePending: true).hasSuffix("the app's symbol checks: x; the gate's behaviour checks are due") &&
+          textLibsCheckLog(changed: ["a"], kind: "gate", facts: [], problems: ["p1", "p2"]).hasSuffix("symbol checks and gate: NOT compatible: p1; p2; the game starts with its own text libraries"),
+          "the log: pending, not compatible")
 }
 
 section("Steam's launch option: VDF, the account, the state, the texts") {
@@ -1430,8 +1911,8 @@ section("Steam's launch option: VDF, the account, the state, the texts") {
     check(launchOptionState("\"$APPS/Dota2Launcher\" %command%", executable: "/a/Dota2Launcher") == .unknown, "another variable: unknown, not another command")
     check(launchOptionText(executable: "/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher")
           == "\"/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher\" %command%", "the launch option's text: the program in quotes, then %command%")
-    check(launchOptionGuide(.textLibs, executable: "/a b/x").copyText == "\"/a b/x\" %command%"
-          && launchOptionGuide(.kosmicKrisp, executable: "/a b/x", state: .notSet).copyText == "\"/a b/x\" %command%", "both guides offer it for copying")
+    check(launchOptionGuide(executable: "/a b/x").copyText == "\"/a b/x\" %command%"
+          && launchOptionGuide(executable: "/a b/x", state: .notSet).copyText == "\"/a b/x\" %command%", "the guide offers it for copying")
     check(launchOptionState(launchOptionText(executable: "/a b/x"), executable: "/a b/x") == .set, "the copied text, pasted into Steam, reads as set")
     check(launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: true, workDue: false), "Steam's launch option while the app is open: the game at once")
     check(launchOptionStartsAtOnce(viaSteamOption: true, otherCopyOpen: true, workDue: true), "the open copy chose to start with work due: at once too")
@@ -1462,9 +1943,9 @@ section("Steam's launch option: VDF, the account, the state, the texts") {
         .notSet: "Cache built (290 MB). On, but Steam's launch option is not set (press ? for the steps); the game starts on MoltenVK.",
         .otherCommand: "Cache built (290 MB). On, but Steam's launch option holds another command (press ? for the steps); the game starts on MoltenVK.",
         .unknown: "Cache built (290 MB). On, through Steam's launch option only; without it the game starts on MoltenVK."]
-    for (state, text) in kkTexts { k.launchOption = state; check(kosmicKrispStatus(k).text == text, "KosmicKrisp row: \(state)") }
+    for (state, text) in kkTexts { k.launchOption = state; check(kosmicKrispStatus(k) == text, "KosmicKrisp row: \(state)") }
     k.viaSteamOption = true; k.launchOption = .notSet
-    check(kosmicKrispStatus(k).text.contains("On: Dota 2 starts on KosmicKrisp"), "started by Steam: the file is not asked")
+    check(kosmicKrispStatus(k).contains("On: Dota 2 starts on KosmicKrisp"), "started by Steam: the file is not asked")
     var t = TextLibsInputs(on: true, viaSteamOption: false, gameFound: true, match: .matches)
     t.launchOption = .notSet
     check(textLibsStatus(t) == "On, but Steam's launch option is not set (press ? for the steps); the game starts with its own text libraries.", "text libraries: not set")
@@ -1476,11 +1957,12 @@ section("Steam's launch option: VDF, the account, the state, the texts") {
     check(textLibsStatus(t) == "On, through Steam's launch option only; without it the game uses its own text libraries.", "text libraries: unknown, unchanged")
     t.match = .differs("libfreetype.dylib"); t.launchOption = .set
     check(textLibsStatus(t).hasPrefix("Dota 2's text libraries changed"), "changed files come first")
-    let intro = { (s: LaunchOptionState) in launchOptionGuide(.textLibs, executable: app, state: s).intro ?? "" }
-    check(intro(.set).hasPrefix("Steam's launch option is set. The app has to") && intro(.set).hasSuffix("The steps, for reference:"), "the sheet: set")
-    check(intro(.notSet).hasPrefix("Steam's launch option is not set yet. ") && intro(.otherCopy).hasSuffix("Set it once for this copy:") &&
+    let intro = { (s: LaunchOptionState) in launchOptionGuide(executable: app, state: s).intro ?? "" }
+    check(intro(.set).hasPrefix("Steam's launch option is set. KosmicKrisp"), "the sheet: set")
+    check(intro(.notSet).hasPrefix("Steam's launch option is not set yet. ") && intro(.otherCopy).contains("set it for this one") &&
           intro(.otherCommand).hasPrefix("Steam's launch option holds another command. "), "the sheet: not set, another copy, another command")
-    check(intro(.unknown) == launchOptionGuide(.textLibs, executable: app).intro && intro(.unknown).hasPrefix("The app has to"), "the sheet: unknown, as before")
+    check(intro(.unknown) == launchOptionGuide(executable: app).intro && intro(.unknown).hasPrefix("KosmicKrisp, the text libraries and the launch settings"),
+          "the sheet: unknown, one line on why")
 }
 
 section("the text libraries row: the font pre-warm's line") {
@@ -1868,7 +2350,17 @@ section("app update: the row's texts and the window's line") {
     check(updateStatusText(found, current: "1.1.0", checking: false, now: now, installing: "1.2.0").hasPrefix("Installing version 1.2.0"), "installing")
     check(agoText(-5) == "just now" && agoText(59) == "just now" && agoText(3599) == "59 min ago" && agoText(47 * 3600) == "47 h ago" &&
           agoText(3 * 86400) == "3 days ago", "how long ago")
-    check(updateMainLine(found, current: "1.1.0") == "Version 1.2.0 is available: Advanced settings > Updates.", "the window's line while newer")
+    check(updateMainLine(found, current: "1.1.0") == "Version 1.2.0 is available.", "the window's line while newer (its links: Install, What's new)")
+    let menu = updateMenuState(found, current: "1.1.0", checking: false, installing: nil, stopping: false, setting: true, now: Date())
+    check(menu.checkEnabled && menu.automatic && menu.status.hasPrefix("Version 1.2.0 is available"), "the app menu: status, check on, ticked")
+    check(!updateMenuState(found, current: "1.1.0", checking: true, installing: nil, stopping: false, setting: false, now: Date()).checkEnabled &&
+          !updateMenuState(found, current: "1.1.0", checking: false, installing: "1.2.0", stopping: false, setting: false, now: Date()).checkEnabled &&
+          !updateMenuState(found, current: "1.1.0", checking: false, installing: nil, stopping: false, setting: false, now: Date()).automatic,
+          "checking or installing: Check off; the tick follows the setting")
+    check(updateCheckResultHelp(found, current: "1.1.0", now: Date()) == nil, "a newer version after the check: the install's confirmation next")
+    check(updateCheckResultHelp(found, current: "1.2.0", now: Date())?.title == "Dota 2 Launcher is up to date", "the latest: up to date")
+    check(updateCheckResultHelp(failed, current: "1.1.0", now: Date())?.title == "Could not check for updates", "a failed check: says so")
+    check(checkForUpdatesTitle == "Check for Updates..." && updateAutomaticallyTitle == "Update Automatically", "the menu's titles")
     check(updateMainLine(found, current: "1.2.0") == nil && updateMainLine(nil, current: "1.1.0") == nil && updateMainLine(failed, current: "1.1.0") == nil,
           "no line otherwise")
     let confirm = updateConfirmation(rel, current: "1.1.0", folder: "/Applications")

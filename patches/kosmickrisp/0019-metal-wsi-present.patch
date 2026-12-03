@@ -1,8 +1,9 @@
 Dota 2 Launcher: two present modes for Mesa's Metal swapchain, chosen with MESA_KK_WSI (unset: upstream behaviour).
 late: take the drawable at present instead of at acquire. direct: take it when the driver first renders to the
 swapchain image and render straight into the drawable's texture, with no blit, and present it through a Metal 3
-command buffer that waits for the Metal 4 queue (presentDrawable:, the call Steam's overlay hooks; FINDINGS 2026-11-30,
-"The Steam overlay on KosmicKrisp"). The app's shim sets direct. Also
+command buffer committed once the CPU sees the Metal 4 queue done (presentDrawable:, the call Steam's overlay hooks;
+FINDINGS 2026-11-30, "The Steam overlay on KosmicKrisp"; no GPU wait in it, so Apple's Metal HUD draws, FINDINGS
+2026-12-02). The app's shim sets direct. Also
 MESA_KK_DEFER_RECORD (encode at submit; no gain measured, unused) and MESA_KK_WSI_LOG. FINDINGS 2026-11-30,
 "Where KosmicKrisp's extra frame time went". MIT, as the files it changes.
 
@@ -350,7 +351,7 @@ index fef8aee..8a167ba 100644
  
  
 diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
-index b1e3f2e..ac5d46a 100644
+index b1e3f2e..c0a9274 100644
 --- a/src/vulkan/wsi/wsi_common_metal.c
 +++ b/src/vulkan/wsi/wsi_common_metal.c
 @@ -10,6 +10,7 @@
@@ -361,7 +362,7 @@ index b1e3f2e..ac5d46a 100644
  #include "util/u_vector.h"
  
  #include "wsi_common_entrypoints.h"
-@@ -19,6 +20,41 @@
+@@ -19,6 +20,42 @@
  #include "vulkan/vulkan_core.h"
  
  #include <assert.h>
@@ -375,9 +376,10 @@ index b1e3f2e..ac5d46a 100644
 + *   MESA_KK_WSI=direct  the swapchain image is the drawable's texture: the
 + *                       drawable is taken when the driver first renders to
 + *                       the image, nothing is blitted at present; it is
-+ *                       presented through a Metal 3 command buffer that waits
-+ *                       for the Metal 4 queue (presentDrawable:, the call
-+ *                       Steam's overlay hooks; FINDINGS 2026-11-30)
++ *                       presented through a Metal 3 command buffer once the
++ *                       CPU sees the Metal 4 queue done (presentDrawable:, the
++ *                       call Steam's overlay hooks; FINDINGS 2026-11-30 and
++ *                       2026-12-02)
 + *   MESA_KK_WSI_OPAQUE=0|1  the layer's opaque flag (default: 1 with direct,
 + *                       upstream's 0 otherwise)
 + */
@@ -403,7 +405,7 @@ index b1e3f2e..ac5d46a 100644
  
  struct wsi_metal {
     struct wsi_interface base;
-@@ -334,9 +370,17 @@ wsi_metal_surface_get_present_rectangles(VkIcdSurfaceBase *surface,
+@@ -334,9 +371,17 @@ wsi_metal_surface_get_present_rectangles(VkIcdSurfaceBase *surface,
     return vk_outarray_status(&out);
  }
  
@@ -421,7 +423,7 @@ index b1e3f2e..ac5d46a 100644
  };
  
  struct wsi_metal_present_info {
-@@ -359,6 +403,8 @@ struct wsi_metal_swapchain {
+@@ -359,6 +404,8 @@ struct wsi_metal_swapchain {
     VkIcdSurfaceMetal *surface;
  
     struct wsi_metal_layer_blit_context *blit_context;
@@ -430,7 +432,7 @@ index b1e3f2e..ac5d46a 100644
     struct wsi_metal_present_info *present_info;
  
     uint32_t current_image_index;
-@@ -587,6 +633,93 @@ wsi_cmd_blit_image_to_image(const struct wsi_swapchain *chain,
+@@ -587,6 +634,93 @@ wsi_cmd_blit_image_to_image(const struct wsi_swapchain *chain,
     return result;
  }
  
@@ -509,8 +511,8 @@ index b1e3f2e..ac5d46a 100644
 +      }
 +      /* Disarm, in case the driver never asked. */
 +      chain->base.wsi->metal.arm_lazy_drawable(image->base.image, NULL, NULL);
-+      /* Presented through a Metal 3 command buffer that waits for this
-+       * queue: no signalDrawable (Metal 4 does not order work committed after
++      /* Presented through a Metal 3 command buffer after this queue: no
++       * signalDrawable (Metal 4 does not order work committed after
 +       * it, such as an overlay drawn in that command buffer, before the
 +       * present; with it the frame was also about 3 FPS slower). */
 +      if (!chain->present_context)
@@ -524,7 +526,7 @@ index b1e3f2e..ac5d46a 100644
  static VkResult
  wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
                                         const VkAcquireNextImageInfoKHR *info,
-@@ -602,6 +735,24 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
+@@ -602,6 +736,24 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
     clock_gettime(CLOCK_MONOTONIC, &start_time);
     timespec_add(&end_time, &rel_timeout, &start_time);
  
@@ -549,7 +551,7 @@ index b1e3f2e..ac5d46a 100644
     while (1) {
        /* Try to acquire an drawable. Unfortunately we might block for up to 1 second. */
        CAMetalDrawable *drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);
-@@ -641,7 +792,7 @@ wsi_metal_swapchain_release_images(struct wsi_swapchain *wsi_chain,
+@@ -641,7 +793,7 @@ wsi_metal_swapchain_release_images(struct wsi_swapchain *wsi_chain,
     for (uint32_t idx = 0; idx < count; idx++) {
        struct wsi_metal_image *image = &chain->images[indices[idx]];
  
@@ -558,7 +560,7 @@ index b1e3f2e..ac5d46a 100644
           /* Free the command buffers recording the drawable present, in case
            * they retain any references */
           for (uint32_t queue_idx = 0; queue_idx < queue_count; queue_idx++) {
-@@ -711,6 +862,9 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+@@ -711,6 +863,9 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
           image->base.cpu_map,
           chain->extent.width, chain->extent.height,
           image->base.row_pitches[0]);
@@ -568,7 +570,7 @@ index b1e3f2e..ac5d46a 100644
     } else {
        /* Blit is already recorded, just present now */
        wsi_metal_layer_present(&image->drawable);
-@@ -826,6 +980,9 @@ wsi_metal_create_image(const struct wsi_metal_swapchain *metal_chain,
+@@ -826,6 +981,9 @@ wsi_metal_create_image(const struct wsi_metal_swapchain *metal_chain,
     if (wsi->sw || result != VK_SUCCESS)
        return result;
  
@@ -578,7 +580,7 @@ index b1e3f2e..ac5d46a 100644
     /* We perform blit through rendering */
     VkImageCreateInfo blit_create = chain->image_info.create;
     blit_create.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-@@ -858,6 +1015,8 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+@@ -858,6 +1016,8 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
  
     if (chain->base.wsi->sw)
        wsi_destroy_metal_layer_blit_context(chain->blit_context);
@@ -587,7 +589,7 @@ index b1e3f2e..ac5d46a 100644
  
     wsi_metal_release_present_info(chain->present_info);
  
-@@ -899,8 +1058,26 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+@@ -899,8 +1059,26 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
      * be blitting to the drawable, which means rendering, we can
      * set the framebuffer only usage.
      */
@@ -616,7 +618,7 @@ index b1e3f2e..ac5d46a 100644
  
     VkResult result = wsi_metal_layer_configure(metal_surface->pLayer,
        pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height,
-@@ -937,6 +1114,8 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+@@ -937,6 +1115,8 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
     chain->base.destroy = wsi_metal_swapchain_destroy;
     chain->base.get_wsi_image = wsi_metal_swapchain_get_wsi_image;
     chain->base.acquire_next_image = wsi_metal_swapchain_acquire_next_image;
@@ -625,7 +627,7 @@ index b1e3f2e..ac5d46a 100644
     chain->base.release_images = wsi_metal_swapchain_release_images;
     chain->base.set_present_mode = wsi_metal_swapchain_set_present_mode;
     chain->base.queue_present = wsi_metal_swapchain_queue_present;
-@@ -961,6 +1140,8 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+@@ -961,6 +1141,8 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
        void *mtl4_queue = wsi_device->metal.get_mtl4_command_queue(chain->base.device);
        if (mtl4_queue)
           wsi_metal_layer_make_queue_resident(metal_surface->pLayer, mtl4_queue);
@@ -634,7 +636,7 @@ index b1e3f2e..ac5d46a 100644
     }
  
     uint32_t created_image_count = 0;
-@@ -1073,8 +1254,6 @@ wsi_metal_create_mem(const struct wsi_swapchain *chain,
+@@ -1073,8 +1255,6 @@ wsi_metal_create_mem(const struct wsi_swapchain *chain,
                       const struct wsi_image_info *info,
                       struct wsi_image *image)
  {
@@ -643,7 +645,7 @@ index b1e3f2e..ac5d46a 100644
     const struct wsi_device *wsi = chain->wsi;
  
     VkMemoryRequirements requirements;
-@@ -1140,6 +1319,11 @@ wsi_metal_configure_image(const struct wsi_swapchain *chain,
+@@ -1140,6 +1320,11 @@ wsi_metal_configure_image(const struct wsi_swapchain *chain,
        info->finish_create = wsi_metal_allocate_command_buffer;
        info->select_image_memory_type = wsi_select_device_memory_type;
        info->create_mem = wsi_metal_create_mem;
@@ -656,18 +658,20 @@ index b1e3f2e..ac5d46a 100644
  
     return VK_SUCCESS;
 diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
-index f98fd1a..903ff32 100644
+index f98fd1a..5f5e66f 100644
 --- a/src/vulkan/wsi/wsi_common_metal_layer.h
 +++ b/src/vulkan/wsi/wsi_common_metal_layer.h
-@@ -59,6 +59,23 @@ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
+@@ -59,6 +59,25 @@ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
  void
  wsi_metal_layer_present(CAMetalDrawable **drawable_ptr);
  
 +/* MESA_KK_WSI=direct: presents through a command buffer of a Metal 3 queue
-+ * on the device of the given Metal 4 queue. The command buffer waits on an
-+ * event the Metal 4 queue signals after everything submitted so far, then
-+ * presents the drawable (presentDrawable:, the call presentation hooks such
-+ * as Steam's overlay swizzle; they may encode into this command buffer). */
++ * on the device of the given Metal 4 queue. The Metal 4 queue signals a shared
++ * event after everything submitted so far; when the CPU sees it, a command
++ * buffer that only presents the drawable is committed (presentDrawable:, the
++ * call presentation hooks such as Steam's overlay swizzle; they may encode
++ * into this command buffer). No GPU wait in that command buffer: Apple's Metal
++ * HUD did not draw into one that held only a wait (FINDINGS 2026-12-02). */
 +struct wsi_metal_layer_present_context;
 +
 +struct wsi_metal_layer_present_context *
@@ -684,7 +688,7 @@ index f98fd1a..903ff32 100644
  wsi_metal_layer_make_queue_resident(const CAMetalLayer *metal_layer,
     void *mtl4_command_queue);
 diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
-index 6308d70..67c4a94 100644
+index 6308d70..8643073 100644
 --- a/src/vulkan/wsi/wsi_common_metal_layer.m
 +++ b/src/vulkan/wsi/wsi_common_metal_layer.m
 @@ -5,6 +5,7 @@
@@ -695,14 +699,15 @@ index 6308d70..67c4a94 100644
  
  #include "vk_format.h"
  
-@@ -369,6 +370,70 @@ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr)
+@@ -369,6 +370,81 @@ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr)
     }
  }
  
 +struct wsi_metal_layer_present_context {
 +   id<MTLCommandQueue> commandQueue;
 +   id mtl4CommandQueue; /* id<MTL4CommandQueue>, not retained */
-+   id<MTLEvent> event;
++   id<MTLSharedEvent> event;
++   MTLSharedEventListener *listener;
 +   uint64_t value;
 +};
 +
@@ -719,10 +724,12 @@ index 6308d70..67c4a94 100644
 +         return NULL;
 +      context->mtl4CommandQueue = queue;
 +      context->commandQueue = [queue.device newCommandQueue];
-+      context->event = [queue.device newEvent];
-+      if (!context->commandQueue || !context->event) {
++      context->event = [queue.device newSharedEvent];
++      context->listener = [[MTLSharedEventListener alloc] init];
++      if (!context->commandQueue || !context->event || !context->listener) {
 +         [context->commandQueue release];
 +         [context->event release];
++         [context->listener release];
 +         free(context);
 +         return NULL;
 +      }
@@ -736,6 +743,7 @@ index 6308d70..67c4a94 100644
 +void
 +wsi_destroy_metal_layer_present_context(struct wsi_metal_layer_present_context *context)
 +{
++   [context->listener release];
 +   [context->commandQueue release];
 +   [context->event release];
 +   free(context);
@@ -752,11 +760,18 @@ index 6308d70..67c4a94 100644
 +      uint64_t value = ++context->value;
 +      [queue signalEvent:context->event value:value];
 +
-+      id<MTLCommandBuffer> commandBuffer =
-+         [context->commandQueue commandBuffer];
-+      [commandBuffer encodeWaitForEvent:context->event value:value];
-+      [commandBuffer presentDrawable:drawable];
-+      [commandBuffer commit];
++      /* The block (copied by Metal) keeps the drawable and the queue. The
++       * listener's queue is serial: frames are presented in order. */
++      id<MTLCommandQueue> commandQueue = context->commandQueue;
++      [context->event notifyListener:context->listener
++                             atValue:value
++                               block:^(id<MTLSharedEvent> event, uint64_t v) {
++         @autoreleasepool {
++            id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
++            [commandBuffer presentDrawable:drawable];
++            [commandBuffer commit];
++         }
++      }];
 +
 +      *drawable_ptr = nil;
 +   }

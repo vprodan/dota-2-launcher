@@ -120,6 +120,10 @@ __attribute__((constructor)) static void init(void) {
         setenv("MESA_DISK_CACHE_SINGLE_FILE", "1", 1);
         setenv("MESA_SHADER_CACHE_MAX_SIZE", "32G", 1);
         if (*conf_cache) setenv("MESA_SHADER_CACHE_DIR", conf_cache, 1);
+        // primary command buffers only store their commands and are encoded into Metal at submit, off the game's job
+        // workers and main thread (FINDINGS 2026-12-03, "Where KosmicKrisp's game threads wait..."): lower worst frames
+        // and higher lows in 6 of 6 pairs, the average the same; owner's decision 2026-12-03
+        setenv("MESA_KK_DEFER_RECORD", "1", 1);
         h = dlopen(conf_loader, RTLD_NOW | RTLD_LOCAL);
         if (!h) slog("kkshim: cannot load %s: %s\n", conf_loader, dlerror());
     } else slog("kkshim: no kosmickrisp.conf next to this library (or no loader in it)\n");

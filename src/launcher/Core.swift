@@ -3,7 +3,7 @@
 import CryptoKit
 import Foundation
 
-let appVersion = "1.1.0"
+let appVersion = "1.2.0"
 let appName = "Dota 2 Launcher"
 let projectPage = "https://github.com/vprodan/dota-2-launcher"
 
@@ -293,7 +293,7 @@ func videoSettingsFile() -> URL? {
 /// refresh (cached while the files are unchanged), never polls. Nothing is written, and neither the account id nor the
 /// options' text is logged. `--preview-launchoption set|othercopy|notset|othercommand|unknown` in `--preview` forces it.
 enum SteamLaunchOption {
-    private static var cached: (signature: String, state: LaunchOptionState)?
+    private static var cached: (signature: String, state: LaunchOptionState, threads: Int?)?
     private static let lock = NSLock()
 
     static var preview: LaunchOptionState? {
@@ -317,7 +317,7 @@ enum SteamLaunchOption {
     }
 
     /// Reads and parses the files (a localconfig.vdf can be several MB: not for the main thread of the window).
-    private static func read(loginUsers: URL, configs: [(id: String, file: URL)]) -> LaunchOptionState {
+    private static func read(loginUsers: URL, configs: [(id: String, file: URL)]) -> (state: LaunchOptionState, threads: Int?) {
         func modified(_ url: URL) -> Date { ((try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date) ?? .distantPast }
         var parsed: [String: (options: String, dotaEntry: Bool)] = [:]
         for c in configs {
@@ -326,15 +326,33 @@ enum SteamLaunchOption {
         let accounts = configs.filter { parsed[$0.id] != nil }.sorted { modified($0.file) > modified($1.file) }
             .map { (id: $0.id, dotaEntry: parsed[$0.id]!.dotaEntry) }
         guard let id = steamAccountForLaunchOption(loginUsers: try? String(contentsOf: loginUsers, encoding: .utf8), accounts: accounts),
-              let found = parsed[id] else { return .unknown }
-        return launchOptionState(found.options, executable: appExecutablePath)
+              let found = parsed[id] else { return (.unknown, nil) }
+        return (launchOptionState(found.options, executable: appExecutablePath), steamOptionThreads(found.options))
     }
 
     /// The state as Steam's files say it now. The window's rows call it on the main thread: when the files changed
     /// since the last read it returns the last known state (unknown the first time), reads in the background and posts
     /// `.launcherRefreshed` when done, so the rows draw again. `wait`: read now (the no-window commands).
+    /// The state the rows go by (Help.swift, launchOptionEffective): the user's "Done, it's set" counts while Steam's
+    /// files cannot be read.
     static func state(wait: Bool = false) -> LaunchOptionState {
         if let forced = preview { return forced }
+        return launchOptionEffective(fileState(wait: wait), confirmed: UserDefaults.standard.bool(forKey: launchOptionConfirmedKey))
+    }
+
+    /// `-threads <n>` in Steam's own launch options as last read (nil: none, or not read yet); the preview's
+    /// `--preview-launchsettings steamthreads` gives 6.
+    static func steamThreads() -> Int? {
+        if previewMode { return launchFlags["--preview-launchsettings"] == "steamthreads" ? 6 : nil }
+        _ = fileState(wait: false)
+        lock.lock(); defer { lock.unlock() }
+        return cached?.threads
+    }
+
+    /// What Steam's files say. The window's rows call it on the main thread: when the files changed since the last read
+    /// it returns the last known state (unknown the first time), reads in the background and posts `.launcherRefreshed`
+    /// when done, so the rows draw again. `wait`: read now (the no-window commands).
+    static func fileState(wait: Bool = false) -> LaunchOptionState {
         let now = configs()
         lock.lock()
         if let c = cached, c.signature == now.signature { lock.unlock(); return c.state }
@@ -343,8 +361,8 @@ enum SteamLaunchOption {
             if !reading {
                 reading = true
                 DispatchQueue.global(qos: .utility).async {
-                    let state = read(loginUsers: now.loginUsers, configs: now.configs)
-                    lock.lock(); cached = (now.signature, state); reading = false; lock.unlock()
+                    let r = read(loginUsers: now.loginUsers, configs: now.configs)
+                    lock.lock(); cached = (now.signature, r.state, r.threads); reading = false; lock.unlock()
                     DispatchQueue.main.async { NotificationCenter.default.post(name: .launcherRefreshed, object: nil) }
                 }
             }
@@ -352,9 +370,9 @@ enum SteamLaunchOption {
             return last
         }
         lock.unlock()
-        let state = read(loginUsers: now.loginUsers, configs: now.configs)
-        lock.lock(); cached = (now.signature, state); lock.unlock()
-        return state
+        let r = read(loginUsers: now.loginUsers, configs: now.configs)
+        lock.lock(); cached = (now.signature, r.state, r.threads); lock.unlock()
+        return r.state
     }
 }
 
@@ -388,7 +406,7 @@ func readState(forceRebuild: Bool = false) -> CacheState {
     state.gameFound = fm.fileExists(atPath: moltenVK.path)
     state.build = gameBuild()
     state.blobBytes = fileSize(liveBlob)
-    state.metalPresent = fm.fileExists(atPath: metalCache.path)
+    state.metalPresent = fm.fileExists(atPath: moltenVKMetalFolder().path) // MoltenVK's, wherever it is (KosmicKrisp.swift)
     state.unavailable = invokerUnavailable()
     guard state.gameFound else { return state }
     let stored = storedStamp()
@@ -480,9 +498,10 @@ func blobMismatch() -> String? {
 /// the growth follows the compile count within 6 %). That growth is the progress shown meanwhile.
 let firstStartFile = dataDir.appendingPathComponent("caches/first-start.txt")
 
-/// Total size of Apple's Metal library cache files for Dota (all `libraries.data` under it).
+/// Total size of Apple's Metal library cache files for Dota (all `libraries.data` under it) in MoltenVK's folder, wherever
+/// it is (KosmicKrisp.swift, moltenVKMetalFolder: kept aside while KosmicKrisp's is live).
 func metalLibraryBytes() -> Int {
-    guard let files = fm.enumerator(at: metalCache, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+    guard let files = fm.enumerator(at: moltenVKMetalFolder(), includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
     var total = 0
     for case let file as URL in files where file.lastPathComponent == "libraries.data" { total += fileSize(file) }
     return total
@@ -519,6 +538,45 @@ enum RebuildProgress {
     case step(RebuildStepStart)
     /// a step with its own text and measure, 0...1, outside the shader work's plan (the app update's download, AppUpdate.swift)
     case measured(String, Double)
+}
+
+/// A row job's one overall percent (KosmicKrisp.swift's build, TextLibs.swift's Prepare fonts): its phases' expected
+/// seconds (Help.swift, phasedFraction), the running phase's text and its own fraction when it has one (else by time,
+/// timedOwn), reported as `.measured` once a second from a thread of its own until `stop()`. The window shows it never
+/// going down (main.swift, showStep).
+final class PhaseTicker {
+    private let lock = NSLock()
+    private let seconds: [Double]
+    private let progress: (RebuildProgress) -> Void
+    private var phase = 0, text = "", own: Double?, phaseStarted = Date()
+    private let done = DispatchSemaphore(value: 0)
+
+    init(seconds: [Double], progress: @escaping (RebuildProgress) -> Void) {
+        self.seconds = seconds
+        self.progress = progress
+        DispatchQueue.global(qos: .utility).async { [self] in
+            while done.wait(timeout: .now() + 1) == .timedOut { report() }
+        }
+    }
+
+    /// Phase `phase` begins (its own fraction from time until `set(own:)`).
+    func enter(_ phase: Int, text: String) {
+        lock.lock(); self.phase = phase; self.text = text; own = nil; phaseStarted = Date(); lock.unlock()
+        report()
+    }
+    func set(text: String) { lock.lock(); self.text = text; lock.unlock(); report() }
+    func set(own: Double) { lock.lock(); self.own = own; lock.unlock() }
+    /// Seconds since the running phase began.
+    var elapsed: Double { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(phaseStarted) }
+    func stop() { done.signal() }
+
+    private func report() {
+        lock.lock()
+        let p = phase, t = text
+        let o = own ?? timedOwn(elapsed: Date().timeIntervalSince(phaseStarted), expected: seconds.indices.contains(p) ? seconds[p] : 0)
+        lock.unlock()
+        progress(.measured(t, phasedFraction(seconds, phase: p, own: o)))
+    }
 }
 
 /// Puts back the caches kept for the shader quality video.txt names (putBackLevel, Update.swift), or the kept blob

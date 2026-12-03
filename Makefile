@@ -82,6 +82,10 @@ install: all
 	@mkdir -p "$(PREFIX)"
 	rm -rf "$(PREFIX)/$(APP_NAME)"
 	cp -R $(BUILT) "$(PREFIX)/$(APP_NAME)"
+	@# the whole bundle signed ad hoc, as `make dist` signs it (the build leaves only the linker's signature on each
+	@# binary, which `codesign --verify` reports as unsealed); no Apple developer identity
+	codesign --force --deep --sign - "$(PREFIX)/$(APP_NAME)"
+	codesign --verify --deep --strict "$(PREFIX)/$(APP_NAME)"
 	@echo "Installed $(PREFIX)/$(APP_NAME). Open it instead of pressing Play in Steam."
 
 # Release file: just the app, zipped (a .app is a folder, so it has to be zipped to be attached

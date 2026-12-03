@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.2.0 - 2026-12-03
+
+- **Launch settings** in Advanced settings (all off by default): Apple's Metal HUD, skip the intro video, `-prewarm_panorama`,
+  the developer console and game threads (Unset or 1 to the Mac's CPU count; 8 measured about 1.5% more average FPS). Only switches the game's libraries have are offered. They are added to the game's command when Steam starts it through the app's
+  launch option; a flag already in Steam's own options is not added twice.
+- The steps for Steam's launch option are one shorter sheet for KosmicKrisp, the text libraries and the launch
+  settings, with **Done, it's set** and **Later**. It is shown once by itself when the app cannot see the launch option
+  set.
+- The window is wider (640 points), and the Prepare fonts button sits next to its switch.
+- KosmicKrisp (experimental): heroes that were partly not drawn (Drow Ranger's arcana set, Broodmother in the main
+  menu) are drawn whole: the game passes an invalid alpha swizzle for its BC1 textures, now read as identity. Apple's
+  Metal HUD no longer blinks: the driver presents a frame once it sees the frame done instead of waiting for it on the
+  GPU; the Steam overlay still opens. Both at the same speed. The KosmicKrisp cache is built again for the new driver.
+- KosmicKrisp (experimental): fewer and shorter stutters. The driver now encodes the game's commands when they are
+  submitted instead of while the game records them; in the fight replay the worst frame was lower and the 1% and 0.1%
+  lows higher in 6 of 6 runs against the driver before (for example worst frame 54 -> 28 ms), the average FPS the same.
+  Its cache stays valid; nothing is built again.
+- `make install` signs the installed app ad hoc as a whole, as `make dist` does, so `codesign --verify` passes.
+- The line above System Info no longer blinks: it is drawn by the window above the sections' scroll area, not as the
+  area's clipped top edge.
+- The window's top has three status rows, **Game** (the game's build, which used to be a line of its own), **Shader
+  Cache** and **Metal Cache**; About is in the app menu only. With KosmicKrisp on, the Shader Cache row shows the
+  KosmicKrisp cache and whether the next start uses it.
+- A new checkbox, **Close the app after Dota starts** (off by default): the app quits once the game it started is
+  running. The check after the game quits then runs at the next opening.
+- The app menu has **Check for Updates...** and **Update Automatically** in place of the Updates row of Advanced
+  settings; the main window's line about a newer version has Install and What's new links.
+- The Dock icon's menu has only Play (Skip and play while work runs).
+- Advanced settings: **Remove the shader caches** sits next to **Build the full set**. When the app kept the game's
+  own cache file from before its first rebuild, the confirmation offers **Restore the game's file** or **Remove**
+  (no file left there; `--clean remove`).
+- KosmicKrisp and Text libraries have switches and a status line with a coloured dot (green: the next start uses it;
+  orange: on but not in effect; grey: off). The switches are off while work runs.
+- KosmicKrisp: **Rebuild shaders** builds its cache too while the switch is on, after the shader work and in the same
+  work; the row has no button of its own any more. With nothing due it rebuilds both, the KosmicKrisp cache from
+  nothing; with only the KosmicKrisp cache due it builds just that. With "Build the shader caches automatically" on, a
+  due KosmicKrisp cache is built by itself too (not again after its own failure until you press Rebuild shaders). The
+  window's line says when it is due. The build keeps its own
+  run folder and log, so its check no longer fails when the shared log is removed meanwhile. Its bar, and Prepare
+  fonts', show one percent that never goes down.
+- KosmicKrisp: both drivers fill the same Metal cache macOS keeps for Dota, which drops its oldest entries when full,
+  so a KosmicKrisp build or game pushed out MoltenVK's entries. The app now keeps one Metal cache folder per driver and
+  puts the right one in place (two renames, under the rebuild lock, safe against a crash) when the switch changes,
+  before the shader work and the KosmicKrisp build, and before a start of the game from the app. The Metal Cache row
+  says whose folder is in place. `--metal [mvk|kk]` shows or swaps them. Not yet checked with the game.
+
 ## 1.1.0 - 2026-12-02
 
 - With the app set as Steam's launch option, a start of the game opened a window of the app that waited for another

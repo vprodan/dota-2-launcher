@@ -39,8 +39,8 @@ and the rules' version) and "Build the shader caches automatically" is on. That 
 key of the checkbox "Rebuild shader caches automatically when needed" it replaced in the same place) is off by default since 2026-11-29 (owner's decision: "disabling auto building and rebuilding
 when app first open, add option for that, default is disabled"). Off, a first build, a rebuild, the rest of a
 wanted full set and the update check never start by themselves (at the app's start, at the check after the game quits,
-with `--quiet`); the window says what is due (the Shader cache row, the small line's estimate) and Rebuild shaders or
-the Dock menu's item runs exactly that due work (`rebuildRequest`: an update check stays an update check; with nothing
+with `--quiet`); the window says what is due (the Shader Cache row, the small line's estimate) and Rebuild shaders
+runs exactly that due work (`rebuildRequest`: an update check stays an update check; with nothing
 due it rebuilds from scratch). The two put-backs (the kept cache file, the caches kept for the other shader quality
 level; seconds) always run. The decision is `dueWorkStartsNow` in `Help.swift`, tested. With the setting off and work
 due, the automatic start still starts the game (the work was not run, so it did not fail), `--quiet` asks Steam to
@@ -60,11 +60,18 @@ When Dota appears while work runs, the work stops at once, so that Dota does not
 cache (`gameStopsWork`, `stopWorkForGame`): an interruption, not a failure (no memory, no notification, no Dock badge);
 finished steps are kept.
 "Start Dota 2 automatically" (off by default) starts at once, with no countdown since 2026-11-27, at the check of the
-app's start and at the end of work that succeeded or found nothing due (`autoStartNow` in `Help.swift`). The Dock
-icon's menu (`applicationDockMenu`, `dockMenuItems`) has Show Window, Play, Rebuild shaders and the two Advanced
-settings actions, on under the same conditions as the buttons (`playItem`, `rebuildItem`, the rows' status functions)
-and going through their code (Play and Rebuild click the button; the rows call their own action, whose sheets show the
-window first).
+app's start and at the end of work that succeeded or found nothing due (`autoStartNow` in `Help.swift`). "Close the app
+after Dota starts" (off by default, key `quitAfterStart`, `quitAfterStartNow` and `quitAfterStartTip` in `Help.swift`,
+since 2026-12-02) quits the app once the game it started is seen running, or at the end of a first-start watch; the
+check after the game quits then waits for the next opening. The window's top has three status rows, "Game", "Shader
+Cache" and "Metal Cache" (`statusRowLabels`, `gameStatusRow`, `shaderCacheStatusRow`, `metalStatusRow` in `Help.swift`):
+the game's build (or "Dota 2 not found", "app incomplete: ..."), the caches of the driver the next start uses (with
+KosmicKrisp on: its cache, `kosmicKrispStatusRow`) and Apple's Metal folder (with KosmicKrisp in the app: whose folder
+is live and whether the other is kept). About is in the app menu only. The Dock icon's menu (`applicationDockMenu`,
+`dockMenuItems`) has only Play ("Skip and play" while work runs, on under the button's conditions, `playItem`; since
+2026-12-02, before it also had Rebuild shaders and the Advanced settings actions). The app menu has About, Check for
+Updates..., Update Automatically and a greyed line with the last check (`AppUpdateMenu` in `AppUpdate.swift`; "The
+app's own updates").
 
 Data lives in `~/Library/Application Support/Dota2Launcher/` (for tests: `--data <dir>`):
 `invoker/` (the export of the game files), `caches/original/` (the game's own pair from before the first rebuild),
@@ -214,7 +221,9 @@ L=src/bin/Dota2Launcher.app/Contents/MacOS/Dota2Launcher
 $L --info            # data folder, game build, shader and Metal cache state, whether the rebuild can run
 $L --rebuild         # rebuild both caches now (the first tier, about 12 minutes; the full set is the window's button)
 $L --repair          # put back the kept blob if the installed one changed
-$L --clean           # remove the shader caches the app built (the window's "Remove the shader caches"; below)
+$L --clean           # remove the shader caches the app built (the window's "Remove the shader caches"; below;
+                     # puts the game's own file from before back; --clean remove leaves none)
+$L --metal           # Apple's Metal cache per driver: whose folder is live, which is kept (with mvk or kk: swap)
 $L --derive <dir>    # the derived database and member lists, kept there (experiments)
 $L --prepare         # the export and the rules only: no replay, nothing written to the game
 $L --system          # read-only Mac facts and one sample (--system-json for JSON)
@@ -261,16 +270,21 @@ its finished steps stay for the next rebuild.
 
 The window's sections ("System Info", "Advanced settings") are built from groups of rows that features
 add from their own files; the window code (`main.swift`, `Sections.swift`) does not list them, and a section
-without rows is not shown. The release app's "Advanced settings" has two rows in its "Shaders" group (and, in an app built with
-`make kosmickrisp`, the group "KosmicKrisp (experimental)", `src/launcher/KosmicKrisp.swift`), "Build the full set"
-(`src/launcher/FullSet.swift`: the rest of the first tier, on request) and "Remove the shader caches"
-(`src/launcher/CleanCache.swift`, below); both follow the window's state through the `launcherRefreshed`
-notification that `Launcher.refresh` posts. A second row in a group is a group with the title `""` and a higher
+without rows is not shown. The release app's "Advanced settings" has one row of two buttons in its "Shaders" group,
+each with its status line under it (`rowTwoNotes`; since 2026-12-02), built in `src/launcher/FullSet.swift`: "Build the
+full set" (the rest of the first tier, on request) and "Remove the shader caches" (its work in
+`src/launcher/CleanCache.swift`, below); with the experimental options built in, the groups "KosmicKrisp
+(experimental)" (`KosmicKrisp.swift`) and "Text libraries (experimental)" (`TextLibs.swift`), each a note, a switch,
+a status line with a dot (green: the next start uses it; orange: on but not in effect, or due; grey: off or
+unavailable; `kosmicKrispStatusLight`, `textLibsStatusLight`) and a button. All follow the window's state through the
+`launcherRefreshed` notification that `Launcher.refresh` posts; switches are off while work, a stop, a removal or a
+Metal folder swap runs (`busy`, `stopping`). The app's own updates are in the app menu since 2026-12-02, not a row. A second row in a group is a group with the title `""` and a higher
 `order` (a repeated title would be drawn twice); `rowFlushLeftButton` places a button flush with the note above it. The launch settings that used to fill
 "Advanced settings" (frame limit, `r_low_latency`, Rosetta AVX, Metal HUD, four MoltenVK variables) were removed
-on 2026-11-25 after measuring (FINDINGS 2026-11-24 and 2026-11-25). A release row in "Advanced settings" must stay
-within what Valve ships (fine for matchmaking) and needs a measured gain (the KosmicKrisp group is the owner's exception
-to both, below). To add a row, put a
+on 2026-11-25 after measuring (FINDINGS 2026-11-24 and 2026-11-25); a smaller group came back on 2026-12-02 by the
+owner's decision ("Launch settings", below), with no FPS claim beyond what FINDINGS measured. A release row in
+"Advanced settings" must stay within what Valve ships (fine for matchmaking) and needs a measured gain (the KosmicKrisp
+group is the owner's exception to both, below; the launch settings to the second). To add a row, put a
 new file in `src/launcher/` and its name in `LAUNCHER_SOURCES` in `src/Makefile`:
 
 ```swift
@@ -291,7 +305,9 @@ final class FrameTimesFeature: WindowFeature {
   the group's bold title (`""` for none), `.left`, `.right` or
   `.full` (across both columns, under them), and the order among the groups of that column. The closure
   runs once when the window is built and returns the rows top to bottom; each row's frame height is its height.
-- Building blocks in `Sections.swift`: `rowCheckbox`, `rowPopup`, `rowNote`, `rowButtons` (buttons placed on the text column by `alignButton`, as the main row is), and
+- Building blocks in `Sections.swift`: `rowCheckbox`, `rowSwitch` (an `NSSwitch` with a label; clicking the label flips
+  it; `rowAddTrailingButton` puts a push button at the right end of its line, since 2026-12-02 with the window 640 wide), `rowPopup`, `rowNote`, `rowTwoNotes`, `StatusNoteRow` (a dot and text, `setStatus`, colours from `statusColor`),
+  `rowButtons` (buttons placed on the text column by `alignButton`, as the main row is), and
   `NSButton.onAction` for a closure instead of a target. `context.launcher` is the window (its text line,
   `stopCountdown()`, `refresh()`).
 - Every `WindowFeature` subclass is found at start-up (the Objective-C class names of the app's own
@@ -305,8 +321,10 @@ final class FrameTimesFeature: WindowFeature {
   `fullSetHelp` (Build the full set while Dota or other work runs) and `cleanCacheHelp` (Remove the shader caches
   while Dota or other work runs, or another copy holds the rebuild lock).
 - A row's own confirmation (not the start-over warning below): `showConfirm(text, on: window) { ... }`
-  (`Sections.swift`) with a `ConfirmText` from `Help.swift`; the cancel button is the default. Today:
-  `cleanCacheConfirmation` ("Remove the shader caches?", Keep the caches / Remove).
+  (`Sections.swift`) with a `ConfirmText` from `Help.swift`; the cancel button is the default. A `ConfirmText` with an
+  `alternative` has three answers (`showChoice`). Today: `cleanCacheConfirmation` ("Remove the shader caches?", Keep the
+  caches / Restore the game's file / Remove when the game's own file from before is kept, else Keep the caches /
+  Remove). (The KosmicKrisp row's `kosmicKrispBuildConfirmation` went with its button on 2026-12-02.)
 - Pre-flight warnings (`preflightWarnings` in `Help.swift`, the facts from `preflightInputs` in `SystemInfo.swift`): one
   line each under the small line of the main window, with a warning symbol, in a fixed order and at most three: Low
   Power Mode on, memory pressure warning or critical, thermal state serious or critical, the main display below its
@@ -318,9 +336,12 @@ final class FrameTimesFeature: WindowFeature {
 - "Remove the shader caches" (`CleanCache.swift`; `--clean` without a window): the plan is `cleanPlan` (`Help.swift`)
   over what exists (`readCleanInputs`: existence and names only). Order, safe against a crash half-way: (1) the stamp,
   so the app reads its caches as missing from then on, never as valid; (2) the game's cache file: the game's own from
-  before the app's first rebuild put back (`caches/original/`, through `placeBlob`, atomic), else the app's removed;
+  before the app's first rebuild put back (`caches/original/`, through `placeBlob`, atomic) with the answer "Restore the
+  game's file" (`CleanChoice.restoreGameFile`; `--clean`), else, and with "Remove" (`.removeAll`; `--clean remove`), the
+  app's removed;
   the index `shaders.cache` stays (the game's own; the install never writes it); (3) Apple's Metal cache folder for
-  Dota (`metalCache`); (4) every entry of `caches/` but `rebuild.lock`, `blob.sha` among them, so the evidence that the
+  Dota (`metalCache`); (4) every entry of `caches/` but `rebuild.lock` (the other driver's kept Metal folder in
+  `caches/kosmickrisp/` too), `blob.sha` among them, so the evidence that the
   game's file is the app's goes last. Without any evidence of an install (no stamp, `blob.sha`, `original/` or
   `previous/`) the game's file and Apple's folder are the game's own and stay. It stops at the first failed step;
   pressing again finishes. It runs under the rebuild lock, with Dota closed (checked under the lock), as one file step
@@ -370,7 +391,10 @@ L=src/bin/Dota2Launcher.app/Contents/MacOS/Dota2Launcher
 $L --preview                                  # the window as released
 $L --preview --preview-open 1                 # every section open (0: every one closed)
 $L --preview --preview-help rebuild           # a button's instruction sheet at once, as if needed (or fullset;
-                                              # clean: the removal's confirmation, a sample without caches; cleanbusy)
+                                              # clean: the removal's confirmation as it would be now; cleanrestore:
+                                              # with the game's own file kept (three buttons); cleanplain: without;
+                                              # cleanbusy)
+$L --preview --preview-job kk,0.4             # a row job's bar and percent (kk: the KosmicKrisp build; fonts)
 $L --preview --preview-help quit              # the start-over sheet of Quit with sample values (or skip)
 $L --preview --preview-work 0.4               # a rebuild at 40 %: bar, step text, percent, Dock bar, Skip and play
 $L --preview --preview-work 0.5,replay        # the fraction put into that step (export, derive, replay, spreads,
@@ -389,8 +413,7 @@ $L --preview --preview-warn lowpower,refresh  # sample pre-flight warnings in pl
 ```
 
 `--preview` logs nothing (a signal neither) and starts no rebuild or game (no automatic start either; the Dock menu's
-Play and Rebuild click the inert buttons); Rebuild and Play and the two
-checkboxes do nothing (an instruction sheet, when its condition holds, is still shown; with the sample work, Skip and
+Play clicks the inert button); Rebuild and Play, the three checkboxes and the switches do nothing (an instruction sheet, when its condition holds, is still shown; with the sample work, Skip and
 play and Quit show the start-over sheet, whose buttons stop nothing), and whether a section is open is not saved. The status rows still read the game's cache (a hash and
 `cachetool check`); `--game-dir` and `--steam-dir` pointed at an empty folder skip that.
 
@@ -405,7 +428,9 @@ It is the one owner-accepted exception to "What counts as safe" below: its shim 
 - `shim.c` → `Contents/Helpers/kosmickrisp/libMoltenVK.dylib` (x86_64). The game `dlopen`s `libMoltenVK.dylib` and
   takes only `vkGetInstanceProcAddr`; the shim sets the driver's variables (`VK_DRIVER_FILES`, `MESA_KK_WSI=direct`,
   `MESA_SHADER_CACHE_DIR`, `MESA_DISK_CACHE_SINGLE_FILE=1`, `MESA_SHADER_CACHE_MAX_SIZE=32G`, and
-  `VK_LOADER_LAYERS_DISABLE=~implicit~` so no layer installed on the Mac enters the game), loads the bundled Khronos
+  `VK_LOADER_LAYERS_DISABLE=~implicit~` so no layer installed on the Mac enters the game; since 2026-12-03
+  `MESA_KK_DEFER_RECORD=1`: primary command buffers are encoded at submit, lower worst frames, FINDINGS 2026-12-03,
+  "Where KosmicKrisp's game threads wait..."; revert: remove that line from `shim.c`), loads the bundled Khronos
   loader and answers MoltenVK's private calls. It reports MoltenVK's device ID (else the game resets the user's video
   settings, FINDINGS 2026-11-29), Vulkan 1.2 and MoltenVK 1.2.5's device extension list (baked in; the driver's cache
   keys measured the same without the last two, FINDINGS 2026-11-30, "Steam's Linux pipeline list"; not tested in a
@@ -439,11 +464,26 @@ It is the one owner-accepted exception to "What counts as safe" below: its shim 
   says why. Opened on its own (Play asks Steam), the option takes effect only if Steam then starts the game through the
   launch option; the row says so and shows the steps for the launch option. Nothing is written into the Dota install
   or Steam's settings.
-- The cache (`buildKosmicKrispCache`; the row's button, or `Dota2Launcher --kosmickrisp build`): under the rebuild
-  lock, as window work (progress from the growth of Mesa's cache file, the Dock bar, stopped by Dota appearing, Skip and
-  Quit). It derives the database at the installed shader quality (kept in `caches/kosmickrisp/work/` until the end),
+- The cache (`buildKosmicKrispCache`; `Dota2Launcher --kosmickrisp build`): since 2026-12-02 (owner) the row has no
+  button. The window's work builds it after the shader work, in the same work (`runKosmicKrispAfterWork` in `main.swift`,
+  the decision `kosmicKrispBuildFollows` in `Help.swift`): the switch on, the MoltenVK caches installed with nothing due
+  for them after the work, that work done or with nothing to do, and the cache not built or out of date, or Rebuild
+  shaders with nothing due (a rebuild from scratch, which rebuilds a built KosmicKrisp cache from nothing). A due cache is
+  due work (`DueWorkInputs.kosmicKrisp`): Rebuild shaders with only it due builds only it (`rebuildRequest`), and the
+  automatic work builds it with "Build the shader caches automatically" on, but not again after a failure for the same
+  key (`caches/kosmickrisp/failed.txt`, written by `buildKosmicKrispCache`, removed by a build that ends well; a stop is
+  no failure) until a click. The window's text line says when it is due (`kosmicKrispDueLine`); the bar starts again
+  at 0% for this part with its own text, the text line has both results (`kosmicKrispNotice(before:)`), the notification
+  the whole work. `--rebuild` on the command line does not build it. Under the rebuild
+  lock, as window work (one overall percent through `PhaseTicker`: the derivation by time, then the replay by the growth
+  of Mesa's cache file or by time, whichever is further, never going down; the Dock bar; stopped by Dota appearing, Skip
+  and Quit). It derives the database at the installed shader quality (kept in `caches/kosmickrisp/work/` until the end),
   writes the installed list's graphics pipelines as a whitelist (mask 0x40: every compute pipeline), and replays it
-  from a same-length copy of the replay helper (`samelength-k`) through the run folder, 8 threads. Mesa's cache holds each shader text once (patch 0020: a shader entry names its texts by
+  from a same-length copy of the replay helper (`samelength-k`) through its own run folder and log
+  (`caches/kosmickrisp/work/run/`, `work/shim.log`, removed before the replay and read for the check that the shim ran
+  KosmicKrisp, so nothing outside the build can remove the evidence), 8 threads. A built cache can be rebuilt
+  (Rebuild shaders with nothing due): that removes `mesa-<driver>/` first, since a replay into a
+  full cache only hits it (`kosmicKrispBuildStartsFresh`); a stale or stopped build goes on from what Mesa wrote. Mesa's cache holds each shader text once (patch 0020: a shader entry names its texts by
   digest, a missing text is a cache miss and is written again at the next serialization): about 290 MB for the first tier at quality 0 (`kosmicKrispBytesPerPipeline`,
   829 bytes a pipeline, sizes the estimate, the progress and the check that the replay filled it). Never
   `--on-disk-pipeline-cache` with this driver (31 GB). A stopped replay keeps what Mesa wrote. Its key
@@ -451,6 +491,27 @@ It is the one owner-accepted exception to "What counts as safe" below: its shim 
   MoltenVK until the app's update check has run, and the cache is due only when the list changed); any change makes it
   due, and until it is rebuilt the game starts on MoltenVK. The build removes the Mesa caches of other driver builds.
   "Remove the shader caches" removes `caches/kosmickrisp/` with the rest of `caches/`.
+- Apple's Metal cache per driver (since 2026-12-02, `ensureMetalFolder` in `KosmicKrisp.swift`, decisions in
+  `Help.swift`, "Apple's Metal cache per driver"): both drivers write the one Metal cache folder macOS keeps for Dota,
+  whose cap drops the least recently used function entries (FINDINGS 2026-11-27), so a KosmicKrisp build or game would
+  evict MoltenVK's entries and the reverse. The app keeps one folder per driver, as the shader-quality flip keeps one
+  per level: the live one at `metalCache`, the other in `caches/kosmickrisp/metal-mvk/` or `metal-kk/`, and
+  `caches/kosmickrisp/metal-live.txt` says `kk` while KosmicKrisp's is live (no file: MoltenVK's). A swap is two renames
+  on one volume, under the rebuild lock, as a file step, never while Dota runs; `metal-swap.txt` is written before the
+  first move and removed at the end, and a swap cut anywhere is finished at the next one (`metalSwapSteps`, tested for a
+  cut after each step and for a folder macOS made meanwhile). Who swaps: the switch (the resting folder,
+  `metalRestingDriver`: the folder a start by Steam would use, KosmicKrisp's only while it is on in an app that
+  carries it, its cache is built and Steam's launch option starts this app; with the bar spinning and the switches off
+  meanwhile), the shader work (`runDueWork`: MoltenVK's for the rebuild, the rest, the update check and the
+  put-backs, the resting one after it unless it was stopped), the KosmicKrisp build (KosmicKrisp's, the resting one
+  after it), Play opened on its own (MoltenVK's when the game is sure to start on it, `metalDriverForWindowStart`;
+  with the launch option set the start through it decides) and the start through Steam's launch option (`becomeGame`:
+  the folder of the driver the game starts on; when KosmicKrisp's cannot be put in place, the game starts on MoltenVK).
+  The MoltenVK caches' checks read MoltenVK's folder wherever it is (`moltenVKMetalFolder`: `metalLibraryBytes`,
+  `metalPresent`), so a KosmicKrisp folder in place never reads as "Apple's Metal cache was emptied". The Metal Cache
+  row says whose folder is live and whether the other is kept. `Dota2Launcher --metal [mvk|kk]` shows the folders and,
+  with a driver, puts its folder in place (with a folder flag only with all four). Checked against throw-away folders
+  (both directions, three cut swaps, `--clean remove` takes the kept one); not yet with the game.
 
 **Building the driver**: `make kosmickrisp` runs `src/kosmickrisp/build-driver.sh` (sources at pinned commits into
 `vendor/kosmickrisp/`, git-ignored; about 3 minutes on the M4 Pro with all cores, fetches included), then `make`, which
@@ -463,23 +524,71 @@ GNU `ranlib` corrupts the archives). The script refuses a library that is not x8
 app without the helper folder has no row.
 
 **Refreshing the patches** (a new Mesa commit or patch): work in a Mesa checkout at the new commit with the series on a
-branch; export `git format-patch <commit>..<branch>` over `patches/kosmickrisp/0001-0017` and `git diff` of our three
-changes into `0018`-`0020` (keep their header lines; `0020` is the diff against the tree with `0001`-`0019` applied); change `MESA_COMMIT` in `build-driver.sh`; `make kosmickrisp`
+branch; export `git format-patch <commit>..<branch>` over `patches/kosmickrisp/0001-0017` and `git diff` of our four
+changes into `0018`-`0021` (keep their header lines; each is the diff against the tree with the patches before it applied); change `MESA_COMMIT` in `build-driver.sh`; `make kosmickrisp`
 (a changed patch set fetches Mesa again). A new driver build has a new cache identity: every user's KosmicKrisp cache is
 due again. Then the checks below, and a FINDINGS entry with numbers before the release notes claim anything.
 
 **Checks**: `make -C src test` (the key, the row's states, the start decision, Steam's command shapes, the texts);
-`--preview --preview-kk notbuilt|stale|built|on|steam|nocaches` and `--preview-help kkguide|kkbuild|kkstale|kkbusy|kkdisk|kkcaches`;
+`--preview --preview-kk notbuilt|stale|built|on|steam|nocaches`, `--preview-help kkguide`
+and `--preview-job kk[,<fraction>]` (the build's bar and percent); `Dota2Launcher --metal` (the Metal folders);
 `Dota2Launcher --kosmickrisp [build]` (the state; the build without a window); in the game (Steam in Offline Mode, the
 launch option set by the owner): `caches/kosmickrisp/shim.log` names the driver and "reported 1b0203f0" (this Mac on
 macOS 27.2), the game's console says "Loaded video settings config" and no "Graphics Device changed", `video.txt` and
 the installed cache file byte for byte unchanged afterwards, and Shift+Tab opens the Steam overlay. A change to
 `0019-metal-wsi-present.patch` must keep the present through a Metal 3 command buffer (`presentDrawable:`, the call
-the overlay hooks); it can be checked without anyone at the keyboard: Steam's overlay library inserted with its log on,
-Shift+Tab posted to the game's process, screenshots (FINDINGS 2026-11-30, "The Steam overlay on KosmicKrisp").
+the overlay hooks) with no GPU wait in that command buffer (it is committed when the CPU sees the Metal 4 queue done;
+with a wait in it Apple's Metal HUD is not drawn, FINDINGS 2026-12-02, "The Metal HUD on KosmicKrisp..."); both can be
+checked without anyone at the keyboard: Steam's overlay library inserted with its log on, `MTL_HUD_ENABLED=1`, Shift+Tab
+posted to the game's process, screenshots (FINDINGS 2026-11-30, "The Steam overlay on KosmicKrisp").
 
 **Revert**: untick the option (the game starts as before at once), or remove `vendor/kosmickrisp` and run `make` (no
 row, nothing of it in the bundle); "Remove the shader caches" removes its cache.
+
+## Launch settings
+
+Owner's decision of 2026-12-02 (partly reverses the removal of the app's launch settings on 2026-11-25): a group
+"Launch settings" in Advanced settings (`src/launcher/LaunchSettings.swift`; decisions and texts in `Help.swift`,
+"Launch settings"; tests in `make -C src test`). Every choice is off by default and has one line under it:
+
+| Row | Adds | Key |
+|---|---|---|
+| Metal HUD | `MTL_HUD_ENABLED=1` in the game's environment | `launchMetalHUD` |
+| Skip the intro video | `-novid` | `launchNovid` |
+| Prewarm the interface | `-prewarm_panorama` | `launchPrewarmPanorama` |
+| Developer console | `-console` | `launchConsole` |
+| Game threads (popup, last: Unset, 1 ... `activeProcessorCount`; 8 marked "measured") | `-threads <n>` | `launchThreads` (0: unset) |
+
+Only switches the game has: each was checked in the game's libraries on build 6999 (FINDINGS 2026-12-02, "Launch
+switches ... checked again"; the method of 2026-11-25). The owner's "Still main menu" (`+map_enable_background_maps 0`)
+and "Prewarm" (`-prewarm`) were removed the same day: neither is in any library. Recheck the list after a Dota update
+that changes `libclient`, `libengine2` or `libtier0` (`.local/results/launch-switches/switches.py <game folder> <names>`).
+
+- They take effect only when Steam starts the app through its launch option, as KosmicKrisp and the text libraries:
+  `becomeGame` (`main.swift`) merges them into Steam's command (`launchCommandWithSettings`, `mergeLaunchArguments`)
+  before it becomes Steam's command or `game-launch` (which keeps the environment), and sets the Metal HUD's variable
+  in its own environment just before. The merge: Steam's own options first, as they came; a flag they already hold is
+  not added twice (for the console variable: the variable, whatever its value); the app's `-threads` replaces one in
+  Steam's options. A command that starts with neither `dota.sh` nor the game binary gets nothing. The log has one line
+  (`launchSettingsLog`).
+- The rows: a note, a status line with a dot (`launchSettingsStatus`: grey none on, green on with the launch option set,
+  orange on without it) and the launch option's "?", the switches and the popup. The threads line says when Steam's
+  own options hold a `-threads` (`steamOptionThreads`, read with the launch option's state, `SteamLaunchOption.steamThreads`).
+  Turning one on in a window Steam did not start, with the launch option not known to be set, shows the steps.
+- Facts: `-threads 8` (or 9) about +1.5% average FPS, the 1% low not resolved (FINDINGS 2026-11-30, 2026-12-01; stock
+  11 pool threads on the M4 Pro). `-novid` works (the owner, 2026-12-02). `-prewarm_panorama` exists (`libclient`;
+  `bench.sh` passes it in every run), its effect unmeasured. Not built (owner's questions 7 and 8
+  unanswered): a warning about measured no-ops in Steam's options; `fps_max`, `-fullscreen`/`-windowed`, `-vulkan`.
+- The launch option's steps (`launchOptionGuide`, one sheet for the three groups since 2026-12-02; `showLaunchOptionGuide`
+  in `Sections.swift`): a title, one line on why, two steps, the line with Copy, and "Done, it's set" / "Later". Shown
+  by each group's "?", when an option is turned on as above, and once by itself (`launchOptionGuideAutoShow`, key
+  `launchOptionGuideShown`): at the first opening of a version with the launch settings, after Steam's files were read,
+  only when they do not say the app is set. "Done, it's set" sets `launchOptionConfirmed`, which makes an unreadable
+  launch option count as set (`launchOptionEffective`); a reading of not set, another command or another copy wins.
+- Checks: `--preview --preview-open 1 --preview-launchsettings off|on|steamthreads` (with `--preview-launchoption ...`),
+  `--preview-help guide`. Not run with the game: whether each argument reaches it (a start through the launch option,
+  Steam in Offline Mode, `launcher.log`'s `launch settings:` line and `ps` of the game).
+- Revert: every switch off and the popup on Unset (the command is Steam's as it came).
 
 ## Text libraries (experimental)
 
@@ -501,14 +610,19 @@ the first use of a font is most of the text hitches (FINDINGS 2026-12-01, three 
   SHA-256 of the game's ten text files the libraries were checked against or call (HarfBuzz, Fontconfig, FreeType,
   Pango, PangoFT2, GLib, GObject, GModule, GThread, `libpanorama_text_pango`); the gate also runs 117 Pango layouts
   (`pangocases.c`). `libraries.txt` in the out folder names what the build made; the bundle and the app follow it. Without `known.txt` the app has no row.
+  The behaviour checks (2 to 5) are `src/textlibs/gate.sh`, run with the test programs `src/textlibs/gate-build.sh`
+  builds; `verify.sh` adds the symbol checks (`nm`), the digests and `known.txt`. Since 2026-12-03 the symbol checks
+  also cover `libpanorama_text_pango`: every name it imports from a rebuilt library is exported by it.
 - In the app (`TextLibs.swift`; decisions and texts in `Help.swift`): `Contents/Helpers/textlibs/` (the five
-  libraries), `Contents/Resources/textlibs/known.txt` and `build.txt`. The row "Text libraries (experimental)" has a
-  checkbox (key `textLibs`) and the launch-option steps. At each start the app hashes the game's ten files; the
-  option takes effect only when all match `known.txt`, the app was started as Steam's launch option, and no debugger
-  hook is set. Then the app becomes `game-launch <game> <shim run folder or -> <Helpers/textlibs>`, which puts the
+  libraries), `Contents/Resources/textlibs/known.txt`, `build.txt` and `gate.sh`, `Contents/Helpers/textlibs-gate/`
+  (the gate's four test programs, x86_64). The row "Text libraries (experimental)" has a checkbox (key `textLibs`)
+  and the launch-option steps. At each start the app hashes the game's ten files; the option takes effect only when
+  all match `known.txt` or the app's own check (next item) found the changed ones compatible, the app was started as
+  Steam's launch option, and no debugger hook is set. Then the app becomes `game-launch <game> <shim run folder or -> <Helpers/textlibs>`, which puts the
   folder before the game's own in `DYLD_LIBRARY_PATH`. Anything else: the game starts with its own libraries and the
   log says why. Nothing is written into the install; in the data folder only the font pre-warm's list (next item). `--textlibs` prints the state;
-  `--preview-textlibs off|on|steam|changed|nogame` and `--preview-help tlguide` show the row and the sheet.
+  `--preview-textlibs off|on|steam|changed|nogame` (and the own check's states, below) and `--preview-help tlguide`
+  show the row and the sheet.
 - The font pre-warm (`patches/textlibs/pango-0007-font-prewarm.patch`, ours; FINDINGS 2026-12-01, "Fonts pre-warmed"):
   the rebuilt Pango, in the game's process only, keeps `textlibs/fonts-seen.txt` in the data folder (the fontsets and
   characters the game used; at most 1 MB) and repeats their first-use work at the next start, during loading (about
@@ -527,10 +641,41 @@ the first use of a font is most of the text hitches (FINDINGS 2026-12-01, three 
   rules it relies on (the size is height / 1080 times the style's size, the weight names, `ui-scale`, shrink labels)
   were read from build 6998: if a Dota update changes them the derived entries are wasted work at start (about 0.3 s),
   never wrong text. `--preview-textlibs prepared` and `--preview-help tlprepare|tlprepbusy` show the texts.
-- After a Dota update that changes one of the ten files the row says "Dota 2's text libraries changed (<file>); off
-  until the app is updated". Then: run `make textlibs` (the gate again). If it passes, the new `known.txt` is in the
-  next build of the app. If it fails, Valve changed a library: compare versions and exported names first
-  (`patches/textlibs/README.md`, "How they were checked"), and do not ship until the gate passes.
+- The app's own check (since 2026-12-03; `textLibsSelfCheckPlan` and the rest in `Help.swift`, the Mach-O reader
+  `MachO.swift`, the runner in `TextLibs.swift`): when the game's files differ from `known.txt` after a Dota update,
+  the app checks its libraries against them itself instead of turning the option off.
+  - Only `libpanorama_text_pango` changed (Valve's UI text layer, which the app does not replace; 6999 -> 7004 was such
+    an update): the nine libraries it runs with are the ones the gate compared, so only what the new file asks of them
+    is new. The app reads the symbol tables (no Xcode tools needed): every name it imports from one of the app's
+    libraries (by its two-level ordinal) must be exported by it, it may not load a text library under a name the check
+    does not know, need a newer compatibility version, or be linked flat. Milliseconds, also at a start through Steam.
+  - One of the other nine changed (a library the app replaces, or GLib): the gate itself, as `verify.sh` runs it but
+    without a compiler. First the symbol checks (each of the app's libraries exports exactly the names of the game's
+    new copy, every GLib name they import is in the game's GLib, and Panorama's imports as above), then the behaviour
+    checks: `gate.sh` with the bundled programs, the game's libraries against the app's, every output identical.
+    Read-only on the install, never starting the game; its output goes to `textlibs/gate/` in the data folder (removed
+    after a pass, kept after a failure). It runs in the window only, with the option on, Dota 2 closed and no work
+    running (`textLibsGateDue`); it is stopped when Dota 2 appears or after 300 s, and then runs again later. A start
+    through Steam before it ran uses the game's own libraries (the log says so). Measured 2026-12-03 on the M4 Pro: 13-14 s,
+    11.4 CPU-seconds, 26 MB (the same checks `verify.sh` runs, which takes 14 s with compiling).
+  - The outcome is kept in `textlibs/checked.txt` in the data folder, one line per build of the game and of the app's
+    libraries (key: the ten digests, the libraries' digests and `textLibsCheckVersion`; the last 16 kept), so each
+    check runs once. Deleting it is safe (the checks run again).
+  - The row: green as before when compatible; while due "the app checks its own against them when it is idle and
+    Dota 2 is closed" (or "when the option is on"), while running "checking the app's against them...", and "changed
+    (<file>) and the app's do not match them; off until the app is updated" when a check fails. The log names the
+    files, what was checked and the counts, or every problem. `--textlibs` prints the state without keeping anything;
+    `--textlibs check` runs the check now (the gate too when due, also with the option off) and keeps its outcome;
+    `--preview-textlibs accepted|due|dueoff|checking|incompatible` shows the row's texts.
+  - Not checked by it: what the gate does not check either (fonts and `fonts.conf` are not among the ten files; the
+    first start after an update that changes fonts), and, for a Panorama-only change, the way the new file calls the
+    libraries: same names, same library versions, so the same behaviour is assumed (Panorama itself is never run).
+    A copy of the app without the gate (built before 2026-12-03, or with `TEXTLIBS_OUT` lacking `gate/`) checks only
+    the Panorama-only case and is off otherwise.
+- When the app's own check fails, or for a release after a Dota update: run `make textlibs` (the gate again). If it
+  passes, the new `known.txt` is in the next build of the app. If it fails, Valve changed a library: compare versions
+  and exported names first (`patches/textlibs/README.md`, "How they were checked"), and do not ship until the gate
+  passes.
 - Steam's launch option, read only (`SteamLaunchOption` in `Core.swift`; parsing and texts in `Help.swift`): both
   experimental rows say whether it is set when their option is on and Steam did not start the window ("set", "starts
   another copy of the app", "not set", "holds another command", or the general sentence when it cannot be read). It is
@@ -559,11 +704,13 @@ the first use of a font is most of the text hitches (FINDINGS 2026-12-01, three 
   run `src/textlibs/verify.sh <Dota 2 install folder> <the artifact's folder>` on a Mac with the game, and when it
   passes add the set it prints to `verified.txt` (and copy its `known.txt` to `src/textlibs/known.txt` when the game's
   files changed). After a Dota update that changes one of the ten files, `known.txt` must be made again the same way
-  before the next release.
+  before the next release (copies already installed check the changed files themselves meanwhile, above).
 - Pango is LGPL, so a download that carries the rebuilt Pango must offer its source from the same place: `make dist`
   puts `pango-1.36.8.tar.xz` (the upstream tarball) next to the zip, and the workflow attaches it to the release; the
   changes are `patches/textlibs/` in the release's source archive.
-- Revert: untick the row; or build the app without `make textlibs` (`rm -rf vendor/textlibs`, `make`).
+- Revert: untick the row; or build the app without `make textlibs` (`rm -rf vendor/textlibs`, `make`). The own check
+  alone: build without `vendor/textlibs/out/gate/` (the app then checks symbols only); its file `textlibs/checked.txt`
+  can be deleted at any time.
 
 - The window on a small screen (since 1.0.1): `layoutWindow` caps the window to its screen's usable height and the
   sections scroll (`sectionsShownHeight` in `Help.swift`); `--preview --preview-open 1 --preview-screen-height 900`
@@ -580,11 +727,15 @@ minutes and FreeType from a second address, since the projects' servers are some
 
 ## The app's own updates (since 1.1.0)
 
-`AppUpdate.swift` (the check, the install, the "Updates" row of Advanced settings); decisions and texts in `Help.swift`.
+`AppUpdate.swift` (the check, the install, the app menu's items); decisions and texts in `Help.swift`. Since 2026-12-02
+the app menu has "Check for Updates..." (a sheet says "up to date" or that the check failed; with a newer version the
+install's confirmation), a checkable "Update Automatically" and a greyed line with the last check's result
+(`updateMenuState`, `updateCheckResultHelp`); the "Updates" row of Advanced settings is gone. The main window's line
+says "Version X is available." with Install and What's new links.
 
 - The check: `GET https://api.github.com/repos/vprodan/dota-2-launcher/releases/latest`, at most once a day with
-  "Check for updates automatically" on (key `updateCheck`, on by default; a failed check is tried again after an
-  hour), or on **Check now**. The request carries the User-Agent `Dota2Launcher/<version>` and `Accept-Language: en`
+  "Update Automatically" on (key `updateCheck`, on by default; a failed check is tried again after an
+  hour), or on **Check for Updates...**. The request carries the User-Agent `Dota2Launcher/<version>` and `Accept-Language: en`
   and nothing else of the user's. Never in launch-option mode, with `--quiet` or in the preview. The answer is kept in
   the data folder (`update/latest.json`).
 - The install, only on the user's click and a confirmation, and not while Dota 2 or other work runs: the zip named
@@ -760,8 +911,8 @@ not touched; the rebuild still writes the game's caches, as every rebuild does.
      after 180 s means Steam did not pass the start on.
    - The window stays open while the game runs (Play off, "Dota 2 is already running."). Quit the game: within a few
      seconds the log has `the game quit: checking the caches again`, and the game does not start again even with
-     "Start Dota 2 automatically" ticked. Right-click the Dock icon: Show Window, Play, Rebuild shaders, Build the full
-     set, Remove the shader caches, on and off as the buttons are.
+     "Start Dota 2 automatically" ticked. Right-click the Dock icon: Play only, on and off as the button is. With "Close
+     the app after Dota starts" ticked, the app quits once the game runs (log: `quit after start`).
    - Delete the test data folder afterwards if you like; the real one was not used.
 3. **Through the launch option** (once, with the installed app). Steam > Dota 2 > Properties > Launch Options:
 

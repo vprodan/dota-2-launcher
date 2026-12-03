@@ -38,7 +38,7 @@ Every number has an entry in the [experiment log](docs/FINDINGS.md).</sub>
 > [!NOTE]
 > Not affiliated with Valve. No game files or shaders are included or distributed.
 
-<p align="center"><img src="docs/images/launcher-window.png" width="560" alt="The Dota 2 Launcher window: cache status, progress, the Play button"></p>
+<p align="center"><img src="docs/images/launcher-window.png" width="640" alt="The Dota 2 Launcher window: cache status, progress, the Play button"></p>
 
 ## Requirements
 
@@ -77,7 +77,7 @@ elsewhere). A Dota install is not needed to build. Everything the app needs is b
 
 **Open Dota 2 Launcher instead of pressing Play in Steam.** Since 2026-11-29 the app builds nothing by itself unless
 you ask: when the shader caches need building (the first time, after a macOS update, after a Dota update) the window
-says so and how long it takes, and **Rebuild shaders** (or the Dock icon's menu) starts it. Tick **Build the shader
+says so and how long it takes, and **Rebuild shaders** starts it. Tick **Build the shader
 caches automatically** (the checkbox above "Start Dota 2 automatically") to have that work start by itself whenever the app opens or the game
 quits; putting back caches the app already kept (seconds) always runs. The first build takes about 12 minutes on an
 M4 Pro, about half an hour with the higher shader quality (measured 12.1 and 32 min in the app's own rebuild, before
@@ -107,14 +107,14 @@ own Play button goes through the app. Steam accepts the quoted path (checked 202
 
 ### Updating the app
 
-Since 1.1.0 the app updates itself: **Advanced settings > Updates** says whether a newer version exists, and
-**Install** downloads it from this project's GitHub releases, checks it and puts it in place of the running copy (the
+Since 1.1.0 the app updates itself: the app menu's **Check for Updates...** (and, with **Update Automatically** on,
+a line in the main window) says whether a newer version exists, and **Install** downloads it from this project's GitHub releases, checks it and puts it in place of the running copy (the
 app's path stays the same, so a Steam launch option keeps working). It asks first, never installs by itself, and
 keeps the version before as a hidden copy next to the app (`.Dota 2 Launcher.previous.app`) until the next update.
 
-- **What is sent:** with **Check for updates automatically** on (the default) the app asks github.com once a day
+- **What is sent:** with **Update Automatically** on (the default) the app asks github.com once a day
   whether a newer version exists. Nothing about you or this Mac is in the request: only the app's version and a fixed
-  language. With it off, the app contacts the network only when you press **Check now**.
+  language. With it off, the app contacts the network only when you choose **Check for Updates...**.
 - **What the trust rests on:** the app is not notarized and has no Apple developer identity. An update is trusted
   through the HTTPS connection to GitHub, this repository's ownership, the SHA-256 that GitHub publishes for the zip,
   and the app's own checks of the download (size, digest, contents, signature, bundle identifier, version).
@@ -146,8 +146,9 @@ press **Rebuild shaders** to run it. With it on, the work below starts by itself
 
 With Dota closed, press **Remove the shader caches** under Advanced settings (or run
 `"/Applications/Dota 2 Launcher.app/Contents/MacOS/Dota2Launcher" --clean`). It asks first, then removes what the app
-built: its cache file in the game (the game's own file from before the app's first rebuild goes back, if it had one;
-the index `shaders.cache` stays), Apple's Metal cache for Dota and the app's `caches/` folder. The game is then stock:
+built: its cache file in the game (when the app kept the game's own file from before its first rebuild, **Restore the
+game's file** puts it back and **Remove** leaves no file there; `--clean` restores, `--clean remove` does not; the
+index `shaders.cache` stays), Apple's Metal cache for Dota and the app's `caches/` folder. The game is then stock:
 its first start takes minutes and fights hitch. What the app read from the game files (`invoker/`) and `launcher.log`
 stay. Then delete the app (and the launch option if you set one) and, if you like, its data folder
 `~/Library/Application Support/Dota2Launcher/`.
@@ -191,7 +192,7 @@ What to know before using it:
 
 In the release zip since 1.0.0 (from source: `make kosmickrisp`), off by default, for testing.
 Advanced settings > **KosmicKrisp (experimental)** runs the game on Mesa's KosmicKrisp Vulkan driver (Vulkan on Metal
-4, built for x86_64 with 17 patches ported from [steamac](https://github.com/fxgl/steamac) and three of ours) instead of
+4, built for x86_64 with 17 patches ported from [steamac](https://github.com/fxgl/steamac) and four of ours) instead of
 Valve's MoltenVK.
 
 **It is not faster.** Measured on one M4 Pro at 2560x1440 with FSR, with Steam in Offline Mode, against MoltenVK
@@ -206,25 +207,39 @@ Steam overlay (Shift+Tab) opens on KosmicKrisp since the driver presents through
 speed: 76.2-76.5 against 79.2-79.7 FPS; checked with the overlay library passed as Steam passes it, and by hand in a
 start by Steam itself; FINDINGS 2026-11-30, "The Steam overlay on KosmicKrisp").
 
+Fixed on 2026-12-02 (FINDINGS, "The missing heroes on KosmicKrisp traced..." and "The Metal HUD on KosmicKrisp..."):
+some heroes were partly not drawn (the game passes an invalid alpha swizzle for its BC1 textures; our patch `0021`),
+and Apple's Metal HUD blinked (our present path; patch `0019`).
+
+On Dota build 7004 (FINDINGS 2026-12-03) the gap is larger: 73.4-73.7 against 78.7-79.0 FPS, 1% low 33-38 against
+41-45. Since 1.2.0 the driver encodes the game's commands at submit (deferred recording): in 6 of 6 interleaved pairs
+the worst frame is lower and the 1% and 0.1% lows are higher than without it (1% low 36.2-41.0 against 33.7-38.4), the
+average the same; MoltenVK stays steadier. Moving that work off the game's threads entirely did not close the average
+gap (FINDINGS 2026-12-03, "Where KosmicKrisp's game threads wait...").
+
 **It puts this app's code into the game**: a small library named `libMoltenVK.dylib` that the game loads instead of
 Valve's, and which hands Vulkan to the KosmicKrisp driver. Everything else in this app keeps the game as Valve
 shipped it; this option does not. Use it offline (local lobbies, the demo, replays) if you are unsure how Valve's
 anti-cheat treats it.
 
 How to use it:
-1. Press **Build the KosmicKrisp cache** in that row (with Dota closed; about 290 MB on disk for the default build of
-   the shader caches, about 7 minutes on an M4 Pro). It is built from the app's own shader caches, so build those first.
-   Starting Dota stops it; what was compiled is kept. After a macOS or app update, or a Dota update that changes the app's
-   shader caches, it is due again, and until it is rebuilt the game starts on MoltenVK. After any Dota update the game
-   starts on MoltenVK until the app has checked its caches.
-2. Set the app as Dota 2's launch option in Steam (the **?** button next to the row's checkbox shows the exact text):
+1. Turn on **Use KosmicKrisp (experimental)** and press **Rebuild shaders** (with Dota closed). While the switch is on,
+   Rebuild shaders builds the KosmicKrisp cache after the app's own shader caches it is made from (about 290 MB on disk
+   for the default build, about 7 minutes more on an M4 Pro); with "Build the shader caches automatically" on it is
+   built by itself. Starting Dota stops it; what was compiled is kept. After a macOS or app update, or a Dota update that
+   changes the app's shader caches, it is due again, and until it is rebuilt the game starts on MoltenVK. After any Dota
+   update the game starts on MoltenVK until the app has checked its caches.
+2. Set the app as Dota 2's launch option in Steam (the **?** button next to the row's switch shows the exact text):
    Dota 2 > Properties > General > Launch Options: `"<path to the app>/Contents/MacOS/Dota2Launcher" %command%`.
    The driver can only be given to the game by a program that starts the game binary itself; Steam and the game's
    `dota.sh` drop the variable that does it.
-3. Tick **Use KosmicKrisp (experimental)** and start Dota 2 from Steam or with **Play**.
+3. Start Dota 2 from Steam or with **Play**. The line under the switch says with a green dot when the next start uses
+   it.
 
-Untick it to go back to MoltenVK (the launch option can stay). **Remove the shader caches** also removes the
-KosmicKrisp cache.
+Turn it off to go back to MoltenVK (the launch option can stay). Both drivers fill the same Metal cache macOS keeps
+for Dota, which drops its oldest entries when full, so the app keeps one Metal cache folder per driver and puts the
+right one in place before each start and each build (a rename, instant). **Remove the shader caches** also removes the
+KosmicKrisp cache and the kept folder.
 
 ## Features
 
@@ -334,7 +349,7 @@ rebuild), the first fight had a 398 ms worst frame and 57 hitches with a complet
 - **The worst frames include the harness.** About 6.6 s into playback every timedemo has a start event of its own;
   in warm runs with complete caches the worst frame is usually that event, not the fight (the longest fixed frame
   of the fight itself was 24-27 ms in blast; random 30-45 ms frames, cause unknown, appeared in 6 of 9 later warm
-  blast runs, 2026-11-27).
+  blast runs, 2026-11-25).
 - **The first part alone** (the default) was compared with the full set only cold, at first sight (no measurable
   difference in five windows at the default shader quality, no window worse at the higher one); it was not compared
   with the full set in warm runs.
@@ -348,13 +363,18 @@ build 6986, predicted shaders, and other findings): [`docs/results.md`](docs/res
 
 ## Configuration
 
-The app has no FPS or pacing settings, on purpose: every switch within what Valve ships that was measured here made
-no measurable difference or made things worse ([other findings](docs/results.md#other-findings)). The one mixed
+The app has no FPS or pacing settings beyond one measured choice, on purpose: every switch within what Valve ships that
+was measured here made no measurable difference or made things worse ([other findings](docs/results.md#other-findings)).
+Advanced settings > **Launch settings** (all off by default) adds plain launch options to the game's command when
+Steam starts it through the app's launch option: Apple's Metal HUD, skip the intro video, `-prewarm_panorama`, the
+developer console and game threads (8 measured about 1.5% more average FPS). Each is a switch the game's libraries
+have (checked on build 6999). A flag already in
+Steam's own options is not added twice; the app's game threads replace a `-threads` there. The one mixed
 result, portrait animation off in the video settings, gained 2% average FPS with a worse 0.1% low and a worst frame
 about 1.5 ms worse (one window, 3 runs). The fight windows are limited by the CPU.
 
 You need no game launch options. `-high` is refused by macOS, and `-prewarm` and `map_enable_background_maps` do
-not exist in build 6988 (FINDINGS 2026-11-25). Whatever you put into Steam's launch options for Dota 2 still applies
+not exist in build 6988 or 6999 (FINDINGS 2026-11-25 and 2026-12-02). Whatever you put into Steam's launch options for Dota 2 still applies
 when the launcher starts the game. Avoid `+fps_max` there: the game saves it into your `machine_convars.vcfg`, and
 it stays after you remove the option.
 

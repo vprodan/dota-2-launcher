@@ -100,8 +100,8 @@ Nothing is loaded into the game during normal play. The only game file that chan
 which the game itself owns. The cache that a rebuild replaces is kept in the app's data folder
 (`caches/previous`), and the game's own cache from before the first rebuild, if it had one, in `caches/original`.
 "Remove the shader caches" in the window's Advanced settings (`--clean` without a window) goes back to that: it
-removes the stamp first (from then on the app reads its caches as missing), puts the game's own file back (or removes
-the app's), removes Apple's Metal cache folder for Dota and the app's `caches/` folder, with Dota closed and under the
+removes the stamp first (from then on the app reads its caches as missing), puts the game's own file back (with
+"Restore the game's file"; with "Remove", or without a kept file, it removes the app's), removes Apple's Metal cache folder for Dota and the app's `caches/` folder, with Dota closed and under the
 rebuild lock; the index file `shaders.cache` is the game's and stays.
 
 ## Shader quality levels
